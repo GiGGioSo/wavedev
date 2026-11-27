@@ -1,0 +1,42 @@
+frontend = "tmux"
+session = "wave-{wave}"
+repo = ""
+add_dirs = []
+plan = true
+code_changes = true
+isolation = "none"
+worktrees_dir = "{repo}/.wavedev-worktrees/{wave}"
+history_dir = ".wavedev/history.git"
+transcripts = true
+share_transcripts = true
+profile = "default"
+
+[commit]
+instruct = true
+rules = ""
+
+[notify]
+manager = true
+events = ["guide.done", "review.done", "trigger.fired", "trigger.failed"]
+
+[profiles.default.roles]
+planner = "default"
+manager = "cheap"
+plan = "default"
+impl = "default"
+review = "default"
+ask = "default"
+
+[chats.default]
+harness = "claude"
+model = "opus:high"
+include = []
+prompt = ""
+question_forms = true
+args = []
+env = {}
+files = {}
+
+[chats.cheap]
+harness = "claude"
+model = "haiku"
