@@ -1,0 +1,1 @@
+Read $guide_path. Propose a plan for this guide and wait for approval before implementing. Ask the user in this chat if intent is unclear. Do not edit wave files or .wavedev state. Once approved, implement the guide. $commit_instruction At completion, use report with non-empty ## Summary and ## Checks sections only (no file list), then call done. Address any reasons it returns.

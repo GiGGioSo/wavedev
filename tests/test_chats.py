@@ -1,0 +1,119 @@
+import json
+import os
+import shlex
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from wavedev.core import WavedevError, chats, events, guides, prompts, store
+
+
+def native(wave, cid, name, data):
+    chats.hook("fake", name, json.dumps(data), {"WAVEDEV_CHAT": cid, "WAVEDEV_WAVE": str(wave)})
+
+
+def test_hooks_transition_plan_and_route_answer(wave, fake_frontend):
+    (wave / "01_feature.md").write_text("# Feature")
+    cid, = chats.start_guides(wave, ["1"], by="manager")
+    record = chats.read(wave, cid)
+    assert (cid, record["role"], record["profile"], record["guide"]) == ("01-a", "plan", "default", "01")
+    assert guides.load_state(wave, "01")["chats"] == [cid]
+    assert record["session"] and guides.load_state(wave, "01")["base"] is None
+    pane = fake_frontend()["panes"][chats.handle(wave, cid)]
+    assert pane["argv"] == ["sh", str(wave / f".wavedev/local/run/{cid}.sh")]
+    assert pane["cwd"] == str(wave.parent / "repo") and pane["session"] == "wave-wave"
+    with pytest.raises(WavedevError):
+        chats.start_guides(wave, ["01"], by="manager")
+    native(wave, cid, "chat.started", {"session": "other", "transcript_path": "/private/log"})
+    assert chats.read(wave, cid)["session"] == record["session"]
+    assert store.read_json(wave / ".wavedev/local/handles.json")[cid]["transcript_path"] == "/private/log"
+    assert "/private/log" not in (wave / ".wavedev/events.jsonl").read_text()
+    native(wave, cid, "plan.approved", {"plan": "approved plan"})
+    state = guides.load_state(wave, "01")
+    assert (state["phase"], state["isolation"], state["base"]) == ("impl", "none", guides.head(wave))
+    assert (wave / ".wavedev/plans/01.md").read_text() == "approved plan"
+    assert chats.read(wave, cid)["role"] == "impl"
+    native(wave, cid, "file.edited", {"paths": ["src/file", "src/file"]})
+    assert guides.load_state(wave, "01")["edited"] == {"src/file": [cid]}
+    native(wave, cid, "chat.waiting", {"kind": "form", "question": {"items": [{"q": "which?"}]}})
+    assert chats.question(wave, "1") == {"chat": cid, "status": "waiting", "question": {"kind": "form", "items": [{"q": "which?"}]}}
+    chats.send(wave, "01", "choice $2", by="planner")
+    pane = fake_frontend()["panes"][chats.handle(wave, cid)]
+    assert pane["keys"] == ["Escape"] and "choice $2" in pane["typed"][-1]
+    assert pane["typed"][-1] != "choice $2"
+
+
+def test_prune_done_and_send_reopen(wave, fake_frontend):
+    (wave / "03_ops.md").write_text("---\nplan: false\n---\n")
+    cid, = chats.start_guides(wave, ["03"], by=None)
+    chats.start_chat(wave, "manager")
+    chats.start_chat(wave, "planner")
+    with pytest.raises(WavedevError):
+        chats.start_chat(wave, "manager")
+    assert chats.prune(wave, None, by=None) == []
+    events.emit(wave, "guide.done", "03", cid, {"head": guides.head(wave)})
+    old = chats.handle(wave, cid)
+    assert chats.prune(wave, None, by=None) == [cid]
+    assert chats.read(wave, cid)["ended"] and not fake_frontend()["panes"][old]["alive"]
+    assert chats.send(wave, "3", "inspect again", by=None) == cid
+    chat = chats.read(wave, cid)
+    assert chat["ended"] is None and chat["status"] == "working"
+    assert guides.load_state(wave, "03")["phase"] == "impl"
+    panes = fake_frontend()["panes"]
+    assert old != chats.handle(wave, cid)
+    script = Path(panes[chats.handle(wave, cid)]["argv"][1])
+    assert "resume" in script.read_text() and "inspect again" in script.read_text()
+    assert panes[chats.handle(wave, "manager")]["typed"] == ["[wavedev] guide.done 03"]
+    assert panes[chats.handle(wave, "planner")]["typed"] == []
+    assert fake_frontend()["status"] == ["[wavedev] guide.done 03"]
+
+
+def test_wrapper_runs_exit_hook_and_logs_bad_input(wave, monkeypatch):
+    binary = wave.parent / "fake-agent"
+    binary.symlink_to(shutil.which("true"))
+    monkeypatch.setenv("PATH", f"{binary.parent}:{os.environ['PATH']}")
+    (wave / "01_env.md").write_text("---\nplan: false\n---\n")
+    config = wave / ".wavedev/config.toml"
+    config.write_text(config.read_text() + '''\n[chats.default.env]\nGREETING = "not $(touch bad)"\n[chats.default.files]\n"nested/extra" = "@input.txt"\n''')
+    (wave / "input.txt").write_text("attachment")
+    cid, = chats.start_guides(wave, ["1"], by=None)
+    local = wave / ".wavedev/local"
+    script = local / f"run/{cid}.sh"
+    assert (local / f"run/{cid}/nested/extra").read_text() == "attachment"
+    assert "export GREETING=" + shlex.quote("not $(touch bad)") in script.read_text()
+    subprocess.run(["sh", script], cwd=wave, check=True)
+    assert chats.read(wave, cid)["status"] == "exited"
+    native(wave, cid, "exit", {})
+    assert [e["name"] for e in store.read_jsonl(wave / ".wavedev/events.jsonl")].count("chat.ended") == 1
+    chats.hook("fake", "broken", "not JSON", {"WAVEDEV_CHAT": cid, "WAVEDEV_WAVE": str(wave)})
+    assert "broken" in (local / "hook-errors.log").read_text()
+
+
+def test_impl_command_resumes_and_dropped_worker_refuses_mutation(wave):
+    path = wave / "01_guide.md"
+    path.touch()
+    cid, = chats.start_guides(wave, ["1"], by=None)
+    chats.impl(wave, "1", by="planner")
+    assert guides.load_state(wave, "01")["phase"] == "impl"
+    assert "resume" in (wave / f".wavedev/local/run/{cid}.sh").read_text()
+    path.write_text("---\nstatus: dropped\n---\n")
+    with pytest.raises(WavedevError):
+        chats.send(wave, cid, "hi", by=None)
+
+
+def test_prompt_layering_includes_and_commit_rules(wave):
+    directory = wave.parent / "wavedev-prompts"
+    directory.mkdir()
+    (directory / "impl.md").write_text("project $guide")
+    (wave / "personal").write_text("include $guide")
+    cfg = {"commit": {"instruct": True, "rules": "commit $guide"}}
+    settings = {"include": ["@personal"]}
+    variables = {"guide": "03"}
+    assert prompts.render(wave, "impl", cfg, settings, variables).splitlines()[::2] == ["project 03", "include 03", "commit 03"]
+    local = wave / ".wavedev/prompts"
+    local.mkdir()
+    (local / "impl.md").write_text("wave")
+    assert prompts.render(wave, "impl", cfg, {}, variables).startswith("wave")
+    assert prompts.render(wave, "impl", cfg, {"prompt": "@personal"}, variables).startswith("include 03")

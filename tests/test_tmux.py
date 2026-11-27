@@ -1,0 +1,61 @@
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+
+import pytest
+
+from wavedev.adapters.frontend import tmux
+from wavedev.core import WavedevError
+
+
+@pytest.fixture
+def server(tmp_path, monkeypatch):
+    if not shutil.which("tmux"):
+        pytest.skip("tmux is not installed")
+    monkeypatch.delenv("TMUX", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    # pytest's full tmp_path can exceed the Unix socket path limit on macOS.
+    with TemporaryDirectory(dir="/tmp") as short:
+        monkeypatch.setenv("TMUX_TMPDIR", short)
+        try:
+            yield tmp_path
+        finally:
+            subprocess.run(["tmux", "kill-server"], capture_output=True)
+
+
+def _wait(channel):
+    subprocess.run(["tmux", "wait-for", channel], check=True, timeout=5)
+
+
+def test_panes(server):
+    script = "stty -echo; printf 'ready\\n'; tmux wait-for -S ready; cat > input; tmux wait-for -S saved; exec cat"
+    pane = tmux.open("wave", "01-a", "plan:01", ["sh", "-c", script], server)
+    _wait("ready")
+    assert tmux.alive(pane)
+    assert "ready" in tmux.capture(pane, 10).split()
+    second = tmux.open("wave", "manager", "manager", ["cat"], server)
+    assert second != pane and tmux.alive(second)
+    tmux.status("wave", "worker idle")
+    assert subprocess.check_output(["tmux", "show-options", "-qv", "-t", "wave", "status-right"], text=True).strip() == "worker idle"
+
+    tmux.type_text(pane, "first\nsecond", submit=False)
+    tmux.type_text(pane, " line")
+    tmux.keys(pane, "C-d")
+    _wait("saved")
+    assert (server / "input").read_bytes() == b"first\nsecond line\n"
+
+    assert tmux.respawn(pane, ["sh", "-c", "echo restarted; tmux wait-for -S respawned; exec cat"], server) == pane
+    _wait("respawned")
+    assert "restarted" in tmux.capture(pane, 10).split()
+    tmux.close(pane)
+    assert not tmux.alive(pane) and tmux.alive(second)
+    tmux.close(second)
+    tmux.status("wave", "no session")
+
+    # After a server restart pane ids are reused; an unrelated pane must not count as the chat's.
+    subprocess.run(["tmux", "kill-server"], capture_output=True)
+    subprocess.run(["tmux", "new-session", "-d", "cat"], check=True)
+    assert not tmux.alive(pane)
+    with pytest.raises(WavedevError):
+        tmux.type_text(pane, "rm -rf ~")

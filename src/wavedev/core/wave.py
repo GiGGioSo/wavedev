@@ -142,3 +142,35 @@ def find_wave(cwd: Path, wave_arg: str | None = None, env: Mapping | None = None
             raise WavedevError(f"invalid wave pointer in {git_dir / 'wavedev'}")
         return _require_wave(Path(pointer))
     raise WavedevError("no wave found; pass --wave or run wavedev use <wave_dir>")
+
+
+def status_text(wave: Path, show_all: bool = False) -> str:
+    from .guides import load_state
+
+    directory = store.wavedev_dir(wave)
+    record = store.read_json(directory / "wave.json")
+    lines = [f"Wave {record['id']}  {wave}"]
+    for role in ("planner", "manager"):
+        if record.get(role):
+            lines.append(f"{role}: {record[role]}")
+    for guide in load_guides(wave):
+        if guide.status == "dropped" and not show_all:
+            continue
+        state = load_state(wave, guide.id)
+        phase = state["phase"] if guide.status == "active" else "dropped"
+        parts = [f"{guide.id}  {phase:<7}  {guide.title}"]
+        if phase == "dropped":
+            if guide.merged_into:
+                parts.append(f"merged into {guide.merged_into}")
+            if guide.dropped_reason:
+                parts.append(guide.dropped_reason)
+        if guide.depends_on:
+            parts.append("deps: " + ",".join(guide.depends_on))
+        if state["chats"]:
+            chat_id = state["chats"][-1]
+            chat = store.read_json(directory / "chats" / f"{chat_id}.json")
+            if chat is None:
+                raise WavedevError(f"missing chat record: {chat_id}")
+            parts.append(f"{chat_id} {chat['status']}")
+        lines.append("  ".join(parts))
+    return "\n".join(lines)

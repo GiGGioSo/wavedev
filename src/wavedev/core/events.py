@@ -1,16 +1,131 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import store
+from . import config, store
+
+
+def local_error(wave: Path, message: str) -> None:
+    try:
+        path = store.wavedev_dir(wave) / "local/hook-errors.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(f"{datetime.now(UTC).isoformat()} {message!r}\n")
+    except OSError:
+        pass
+
+
+def set_handle(wave, chat, **updates):
+    """Caller holds the wave lock; a SessionStart may precede handle discovery."""
+    path = store.wavedev_dir(wave) / "local/handles.json"
+    handles = store.read_json(path, {})
+    handles.setdefault(chat, {"handle": None, "transcript_path": None}).update(updates)
+    store.write_json(path, handles)
+
+
+def _apply(wave, name, gid, chat, data, ts):
+    from . import guides
+
+    directory = store.wavedev_dir(wave)
+    path = directory / "chats" / f"{chat}.json" if chat and Path(chat).name == chat else None
+    record = store.read_json(path) if path else None
+    if record:
+        if name == "chat.started":
+            record["session"] = record["session"] or data.get("session")
+            if data.get("transcript_path"):
+                set_handle(wave, chat, transcript_path=data["transcript_path"])
+        elif name == "chat.ended":
+            record.update(status="exited", ended=ts)
+        elif name in ("chat.prompt", "chat.idle"):
+            record.update(status="idle" if name == "chat.idle" else "working", question=None)
+        elif name == "chat.waiting":
+            question = data.get("question", {})
+            question = question if isinstance(question, dict) else {"text": question}
+            record.update(status="waiting", question=question | {"kind": data["kind"]})
+        elif name == "plan.proposed":
+            record.update(status="waiting", question={"kind": "plan", "text": data.get("plan", "")})
+        else:
+            record = None
+        if record is not None:
+            store.write_json(path, record)
+    if not gid or name not in ("guide.started", "plan.approved", "guide.done", "file.edited", "message.sent"):
+        return
+    if not (len(gid) == 2 and gid.isdigit()):
+        raise ValueError(f"invalid guide ID: {gid}")
+    state = guides.load_state(wave, gid)
+    if name == "guide.started" and data.get("phase"):
+        chat = data["chat"]
+        state["phase"] = data["phase"]
+        state["chats"].append(chat)
+    elif name == "plan.approved" and state["phase"] == "plan":
+        state["phase"] = "impl"
+        if data.get("plan"):
+            plans = directory / "plans"
+            plans.mkdir(exist_ok=True)
+            (plans / f"{gid}.md").write_text(data["plan"], encoding="utf-8")
+        worker = directory / "chats" / f"{state['chats'][-1]}.json"
+        record = store.read_json(worker)
+        record["role"] = "impl"
+        if record["status"] != "exited":
+            record.update(status="working", question=None)
+        store.write_json(worker, record)
+    elif name == "guide.done":
+        state.update(phase="done", head=data["head"])
+    elif name == "file.edited" and chat:
+        for edited in data["paths"]:
+            workers = state["edited"].setdefault(edited, [])
+            if chat not in workers:
+                workers.append(chat)
+    elif name == "message.sent" and state["phase"] == "done":
+        state["phase"] = "impl"
+    else:
+        return
+    if name in ("guide.started", "plan.approved") and state["phase"] == "impl":
+        cfg = guides.settings(wave, guides.lookup(wave, gid))
+        state.update(isolation=cfg["isolation"], base=guides.head(wave))
+    guides.save_state(wave, state)
+
+
+def _record(wave, name, guide, chat, data):
+    """Append and apply together; caller holds the wave lock."""
+    path = store.wavedev_dir(wave) / "events.jsonl"
+    previous = store.last_jsonl(path)
+    data = {} if data is None else data
+    # The harness transcript path is machine-local: keep it out of the shareable log.
+    shared = {k: v for k, v in data.items() if k != "transcript_path"}
+    event = {"seq": previous["seq"] + 1 if previous is not None else 1,
+             "ts": datetime.now(UTC).isoformat(), "name": name,
+             "guide": guide, "chat": chat, "data": shared}
+    store.append_jsonl(path, event)
+    _apply(wave, name, guide, chat, data, event["ts"])
+    return event
+
+
+def _notify(wave, event):
+    try:
+        cfg = config.resolve(wave)
+        if event["name"] not in cfg["notify"]["events"]:
+            return
+        from . import chats
+
+        record = store.read_json(store.wavedev_dir(wave) / "wave.json")
+        frontend = chats.load_adapter("frontend", cfg["frontend"], cfg, wave)
+        text = f"[wavedev] {event['name']} {event['guide'] or ''}".rstrip()
+        if cfg["notify"]["manager"] and record["manager"]:
+            try:
+                handle = chats.handle(wave, record["manager"])
+                if handle and frontend.alive(handle) and chats.read(wave, record["manager"])["status"] != "waiting":
+                    frontend.type_text(handle, text)
+            except Exception as exc:
+                local_error(wave, f"manager notice: {exc}")
+        if "status" in frontend.CAPS:
+            frontend.status(cfg["session"].replace("{wave}", record["id"]), text)
+    except Exception as exc:
+        local_error(wave, f"notice: {exc}")
 
 
 def emit(wave: Path, name: str, guide: str | None = None, chat: str | None = None,
          data: dict | None = None) -> dict:
-    path = store.wavedev_dir(wave) / "events.jsonl"
     with store.lock(wave):
-        previous = store.last_jsonl(path)
-        event = {"seq": previous["seq"] + 1 if previous is not None else 1,
-                 "ts": datetime.now(UTC).isoformat(), "name": name,
-                 "guide": guide, "chat": chat, "data": {} if data is None else data}
-        store.append_jsonl(path, event)
+        event = _record(wave, name, guide, chat, data)
+    _notify(wave, event)
     return event

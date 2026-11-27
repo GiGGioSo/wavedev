@@ -1,0 +1,1 @@
+Implement $guide_path. Ask the user here if intent is unclear. Do not edit wave files or .wavedev state. $commit_instruction Use report for the result: only ## Summary and ## Checks, both non-empty, no file list. Then call done and address any reasons it returns.

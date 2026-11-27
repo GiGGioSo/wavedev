@@ -1,4 +1,9 @@
+import json
+import os
 import subprocess
+import sys
+import tomllib
+from pathlib import Path
 
 from wavedev import cli
 from wavedev.core import guides, store
@@ -43,3 +48,73 @@ def test_no_wave_reports_actionable_error(tmp_path, monkeypatch, capsys):
     assert cli.main(["status"]) == 1
     err = capsys.readouterr().err
     assert "wavedev:" in err and "--wave" in err and "use" in err
+
+
+def test_plan_creates_wave_pointer_and_planner(wave, fake_frontend, monkeypatch):
+    parent = wave.parent
+    repo = parent / "repo"
+    fresh = parent / "nested" / "fresh"
+    (parent / "wavedev.toml").write_text((wave / ".wavedev/config.toml").read_text())
+    monkeypatch.chdir(repo)
+    assert cli.main(["plan", str(fresh), "--session", "custom-{wave}", "--profile", "default"]) == 0
+    record = store.read_json(fresh / ".wavedev/wave.json")
+    assert (record["repo"], record["planner"]) == (str(repo), "planner")
+    assert (repo / ".git/wavedev").read_text().strip() == str(fresh)
+    assert tomllib.loads((fresh / ".wavedev/config.toml").read_text()) == {
+        "session": "custom-{wave}", "profile": "default"}
+    pane, = fake_frontend()["panes"].values()
+    assert (pane["session"], pane["chat"]) == ("custom-fresh", "planner")
+    assert cli.main(["manager"]) == 0
+    assert store.read_json(fresh / ".wavedev/wave.json")["manager"] == "manager"
+
+
+def test_plan_existing_wave_cannot_override_config(wave):
+    config = wave / ".wavedev/config.toml"
+    original = config.read_text()
+    assert cli.main(["plan", str(wave), "--session", "changed"]) == 1
+    assert cli.main(["plan", str(wave), "--profile", "default"]) == 1
+    assert config.read_text() == original
+    assert cli.main(["plan", str(wave)]) == 0
+    assert store.read_json(wave / ".wavedev/wave.json")["planner"] == "planner"
+
+
+def test_cli_worker_lifecycle(wave, fake_frontend, capsys):
+    def run(*args):
+        return cli.main(["--wave", str(wave), *args])
+
+    (wave / "01_task.md").touch()
+    assert run("start", "1") == 0
+    state = guides.load_state(wave, "01")
+    assert state["phase"] == "plan"
+    worker, = state["chats"]
+    assert run("start", "01") == 1
+    assert run("impl", "01") == 0
+    assert guides.load_state(wave, "01")["phase"] == "impl"
+
+    question = {"items": [{"q": "Pick one", "options": ["a", "b"]}]}
+    hook = subprocess.run([sys.executable, "-m", "wavedev", "hook", "fake", "chat.waiting"],
+                          input=json.dumps({"kind": "form", "question": question}), text=True,
+                          env=os.environ | {"WAVEDEV_WAVE": str(wave), "WAVEDEV_CHAT": worker})
+    assert hook.returncode == 0
+    capsys.readouterr()
+    assert run("question", worker) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "chat": worker, "status": "waiting", "question": {"kind": "form", **question}}
+    assert run("send", "01", "choose", "a") == 0
+    frontend = fake_frontend()
+    pane, = frontend["panes"].values()
+    assert pane["typed"] == ["choose a"] and pane["keys"] == ["Escape"]
+    pane["screen"] = "first line\nlast line\n"
+    Path(os.environ["FAKE_FRONTEND"]).write_text(json.dumps(frontend))
+    capsys.readouterr()
+    assert run("peek", worker, "--lines", "1") == 0
+    assert capsys.readouterr().out.strip() == "last line"
+
+    assert run("prune", worker) == 0
+    record = wave / ".wavedev/chats" / f"{worker}.json"
+    assert store.read_json(record)["status"] == "exited"
+    assert not any(p["alive"] for p in fake_frontend()["panes"].values())
+    assert run("reopen", worker) == 0
+    reopened, = [p for p in fake_frontend()["panes"].values() if p["alive"]]
+    assert reopened["chat"] == worker and store.read_json(record)["status"] == "idle"
+    assert run("reopen", worker) == 1

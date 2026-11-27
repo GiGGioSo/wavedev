@@ -1,0 +1,79 @@
+import subprocess
+from pathlib import Path
+from uuid import uuid4
+
+from wavedev.core import WavedevError
+
+NAME = "tmux"
+CAPS = {"type", "respawn", "status"}
+
+
+def _run(*args, text=None, check=True):
+    result = subprocess.run(["tmux", *args], input=text, text=True, capture_output=True)
+    if check and result.returncode:
+        raise WavedevError(f"tmux {args[0]}: {result.stderr.strip()}")
+    return result
+
+
+def _owner(handle: str) -> tuple[str, str]:
+    """Pane id and its liveness; pane ids are reused after a server restart, so check the stamped token."""
+    pane, _, token = handle.partition(":")
+    result = _run("display-message", "-p", "-t", pane, "#{pane_dead} #{@wavedev}", check=False)
+    owned = result.returncode == 0 and result.stdout.split()[1:] == [token]
+    return pane, result.stdout.split()[0] if owned else ""
+
+
+def _pane(handle: str) -> str:
+    pane, dead = _owner(handle)
+    if not dead:
+        raise WavedevError(f"tmux pane {pane} is not this chat's pane")
+    return pane
+
+
+def open(session: str, chat_id: str, label: str, argv: list[str], cwd: Path) -> str:
+    target = f"={session}:"
+    if _run("has-session", "-t", target, check=False).returncode == 0:
+        cmd = ["new-window", "-d", "-t", target]
+    else:
+        cmd = ["new-session", "-d", "-s", session]
+    pane = _run(*cmd, "-n", label, "-c", cwd, "-P", "-F", "#{pane_id}", "--", *argv).stdout.strip()
+    token = uuid4().hex
+    _run("set-option", "-p", "-t", pane, "@wavedev", token)
+    return f"{pane}:{token}"
+
+
+def respawn(handle: str, argv: list[str], cwd: Path) -> str:
+    _run("respawn-pane", "-k", "-t", _pane(handle), "-c", cwd, "--", *argv)
+    return handle
+
+
+def alive(handle: str) -> bool:
+    return _owner(handle)[1] == "0"
+
+
+def type_text(handle: str, text: str, submit: bool = True) -> None:
+    pane = _pane(handle)
+    # Buffers are server-wide; simultaneous sends must never paste each other's text.
+    buffer = f"wavedev-{uuid4().hex}"
+    _run("load-buffer", "-b", buffer, "-", ";", "paste-buffer", "-p", "-d", "-b", buffer,
+         "-t", pane, *([";", "send-keys", "-t", pane, "Enter"] if submit else []), text=text)
+
+
+def keys(handle: str, *keys: str) -> None:
+    _run("send-keys", "-t", _pane(handle), "--", *keys)
+
+
+def capture(handle: str, lines: int) -> str:
+    # -S -N returns N scrollback lines plus the whole visible pane; keep only the last N.
+    output = _run("capture-pane", "-p", "-J", "-S", f"-{lines}", "-t", _pane(handle)).stdout
+    return "\n".join(output.rstrip().splitlines()[-lines:])
+
+
+def close(handle: str) -> None:
+    _run("kill-pane", "-t", _pane(handle))
+
+
+def status(session: str, text: str) -> None:
+    target = f"={session}:"
+    if _run("has-session", "-t", target, check=False).returncode == 0:
+        _run("set-option", "-t", target, "status-right", text.replace("#", "##"))

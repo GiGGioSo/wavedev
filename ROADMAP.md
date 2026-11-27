@@ -9,7 +9,7 @@ Delivery roadmap for v2.0, derived from `DESIGN.md` §16. Each milestone ends wi
 | ID | Milestone | Depends on | Status |
 |---|---|---|---|
 | M1 | Core foundation & `status` | — | Done (2026-11-27) |
-| M2 | Claude + tmux vertical slice | M1 | Not started |
+| M2 | Claude + tmux vertical slice | M1 | Done (2026-11-27) |
 | M3 | Version store & change audit | M1 | Not started |
 | M4 | Project git, commits & isolation | M2 | Not started |
 | M5 | Remaining adapters, `up` & transcripts | M2 | Not started |
