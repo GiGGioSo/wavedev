@@ -1,8 +1,10 @@
 import importlib
 import importlib.util
 import json
+import os
 import re
 import shlex
+import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -11,7 +13,7 @@ from pathlib import Path
 from types import ModuleType
 from uuid import uuid4
 
-from . import WavedevError, events, guides, prompts, store, tools
+from . import WavedevError, events, git, guides, prompts, store, tools
 from .wave import status_text
 
 # -P: never import a same-named module from the chat cwd (the project checkout).
@@ -153,6 +155,37 @@ def _launch(chat, cfg, harness, mode, prompt, respawn=None):
     events.set_handle(chat.wave, chat.id, handle=pane)
 
 
+def _worker_id(wave, gid):
+    for letter in "abcdefghijklmnopqrstuvwxyz":
+        cid = f"{gid}-{letter}"
+        if not _path(wave, cid).exists():
+            return cid
+    raise WavedevError(f"no free chat ID for {gid}")
+
+
+def _new_chat(wave, cfg, guide, cid, role, cwd, pane=None):
+    gid = guide.id if guide else None
+    profile = cfg["roles"][role]
+    if profile not in cfg["chats"]:
+        raise WavedevError(f"unknown chat profile: {profile}")
+    settings = cfg["chats"][profile]
+    harness = load_adapter("harness", settings["harness"], cfg, wave)
+    record = dict(id=cid, role=role, guide=gid, harness=settings["harness"], profile=profile,
+                  model=settings["model"], session=str(uuid4()) if "preset_session" in harness.CAPS else None,
+                  cwd=str(cwd), status="working", question=None, started=datetime.now(UTC).isoformat(),
+                  ended=None, transcript=None)
+    chat = _context(wave, record, cfg, role if guide else None)
+    variables = dict(wave=wave, guide=gid, guide_path=guide.path if guide else "", chat=cid, repo=chat.cwd,
+                     commit_instruction="Commit your changes before calling done." if cfg["commit"]["instruct"] else "")
+    if role == "manager":
+        index = next(wave.glob("00_*.md"), None)
+        variables.update(index=index.read_text(encoding="utf-8") if index else "", status=status_text(wave))
+    prompt = prompts.render(wave, role, cfg, settings, variables)
+    _launch(chat, cfg, harness, "start", prompt, respawn=pane)
+    store.write_json(_path(wave, cid), record)
+    return record
+
+
 def _start(wave, role, gid, by=None):
     wave = wave.resolve()
     event = None
@@ -162,52 +195,36 @@ def _start(wave, role, gid, by=None):
         wave_path = store.wavedev_dir(wave) / "wave.json"
         info = store.read_json(wave_path)
         start_guide = role is None
+        entry = None
+        cwd = info["repo"]
         if guide:
             gid = guide.id
-            phase = guides.load_state(wave, gid)["phase"]
+            state = guides.load_state(wave, gid)
+            phase = state["phase"]
             if start_guide:
                 if phase != "todo":
                     raise WavedevError(f"guide {gid} already started ({phase})")
                 role = "plan" if cfg["plan"] else "impl"
             if role not in ("plan", "impl"):
                 raise WavedevError(f"invalid worker role: {role}")
-            for letter in 'abcdefghijklmnopqrstuvwxyz':
-                cid = f"{gid}-{letter}"
-                if not _path(wave, cid).exists():
-                    break
-            else:
-                raise WavedevError(f"no free chat ID for {gid}")
+            cid = _worker_id(wave, gid)
+            if role == "impl":
+                if state["isolation"] is None:
+                    entry = events._impl_entry(wave, gid, cfg)
+                cwd = git.workdir(wave, entry or state, cfg)
         else:
             if role not in ("planner", "manager"):
                 raise WavedevError(f"role {role} requires a guide")
             cid = role
             if info[role]:
                 raise WavedevError(f"{role} already registered; reopen it instead")
-        if guide and cfg["isolation"] != "none":
-            raise WavedevError("only isolation = none is supported")
-        profile = cfg["roles"][role]
-        if profile not in cfg["chats"]:
-            raise WavedevError(f"unknown chat profile: {profile}")
-        settings = cfg["chats"][profile]
-        harness = load_adapter("harness", settings["harness"], cfg, wave)
-        record = dict(id=cid, role=role, guide=gid, harness=settings["harness"], profile=profile,
-                      model=settings["model"], session=str(uuid4()) if "preset_session" in harness.CAPS else None,
-                      cwd=info["repo"], status="working", question=None, started=datetime.now(UTC).isoformat(),
-                      ended=None, transcript=None)
-        chat = _context(wave, record, cfg, role if guide else None)
-        variables = dict(wave=wave, guide=gid, guide_path=guide.path if guide else "", chat=cid, repo=chat.cwd,
-                         commit_instruction="Commit your changes before calling done." if cfg["commit"]["instruct"] else "")
-        if role == "manager":
-            index = next(wave.glob("00_*.md"), None)
-            variables.update(index=index.read_text(encoding="utf-8") if index else "", status=status_text(wave))
-        prompt = prompts.render(wave, role, cfg, settings, variables)
-        _launch(chat, cfg, harness, "start", prompt)
-        store.write_json(_path(wave, cid), record)
+        record = _new_chat(wave, cfg, guide, cid, role, cwd)
         if not guide:
             info[role] = cid
             store.write_json(wave_path, info)
         if start_guide:
-            event = events._record(wave, "guide.started", gid, cid, {"phase": role, "chat": cid, "by": by})
+            event = events._record(wave, "guide.started", gid, cid, {"phase": role, "chat": cid, "by": by},
+                                   impl_entry=entry)
     if event:
         events._notify(wave, event)
     return record
@@ -230,23 +247,47 @@ def _current(wave, target, active=False):
     return _context(wave, record, cfg, phase), cfg, record
 
 
+def _respawn_impl(wave, record, cfg, *, force=False):
+    gid, cid = record["guide"], record["id"]
+    state = guides.load_state(wave, gid)
+    if state["phase"] != "impl" or state["chats"][-1] != cid:
+        return
+    cwd = git.workdir(wave, state, cfg)
+    profile = cfg["roles"]["impl"]
+    if not force and record["cwd"] == str(cwd) and record["profile"] == profile:
+        return
+    settings = cfg["chats"][profile]
+    frontend = _frontend(wave, cfg)
+    pane = handle(wave, cid)
+    if pane and ("respawn" not in frontend.CAPS or not frontend.alive(pane)):
+        pane = None
+    if settings["harness"] != record["harness"]:
+        new_id = _worker_id(wave, gid)
+        _new_chat(wave, cfg, guides.lookup(wave, gid), new_id, "impl", cwd, pane)
+        state["chats"].append(new_id)
+        guides.save_state(wave, state)
+        events.set_handle(wave, cid, handle=None)
+        record.update(role="plan", status="exited", ended=datetime.now(UTC).isoformat())
+    else:
+        record.update(cwd=str(cwd), profile=profile, model=settings["model"], role="impl")
+        if pane:
+            chat = _context(wave, record, cfg, "impl")
+            harness = load_adapter("harness", record["harness"], cfg, wave)
+            _launch(chat, cfg, harness, "resume", "Plan approved. Implement it.", respawn=pane)
+    store.write_json(_path(wave, cid), record)
+
+
 def impl(wave, gid, by) -> None:
     with store.lock(wave):
         guide = _guide(wave, gid, active=True)
         chat, cfg, record = _current(wave, guide.id)
         if chat.phase != "plan":
             raise WavedevError(f"guide {gid} is not in plan")
-        if cfg["isolation"] != "none":
-            raise WavedevError("only isolation = none is supported")
+        entry = events._impl_entry(wave, guide.id, cfg)
         question = record["question"] or {}
         plan = {"plan": question["text"]} if question.get("kind") == "plan" and question.get("text") else {}
-        event = events._record(wave, "plan.approved", guide.id, chat.id, {"by": by} | plan)
-        frontend = _frontend(wave, cfg)
-        pane = handle(wave, chat.id)
-        if pane and "respawn" in frontend.CAPS and frontend.alive(pane):
-            chat.phase = chat.role = "impl"
-            harness = load_adapter("harness", record["harness"], cfg, wave)
-            _launch(chat, cfg, harness, "resume", "Plan approved. Implement it.", respawn=pane)
+        event = events._record(wave, "plan.approved", guide.id, chat.id, {"by": by} | plan, impl_entry=entry)
+        _respawn_impl(wave, read(wave, chat.id), cfg, force=True)
     events._notify(wave, event)
 
 
@@ -364,8 +405,12 @@ def hook(harness: str, native: str, stdin_text: str, env: Mapping) -> None:
     try:
         payload = json.loads(stdin_text) if stdin_text.strip() else {}
         cid = env["WAVEDEV_CHAT"]
+        respawn = False
         with store.lock(wave):
             record = read(wave, cid)
+            if native == "respawn":
+                _respawn_impl(wave, record, guides.settings(wave, _guide(wave, record["guide"])))
+                return
             if native == "exit":
                 if record["status"] == "exited":
                     return
@@ -373,7 +418,20 @@ def hook(harness: str, native: str, stdin_text: str, env: Mapping) -> None:
             else:
                 chat, cfg, _ = _current(wave, cid)
                 translated = load_adapter("harness", harness, cfg, wave).translate(native, payload, chat)
-            recorded = [events._record(wave, event["name"], record["guide"], cid, event["data"]) for event in translated]
+            recorded = []
+            for event in translated:
+                entry = None
+                if event["name"] == "plan.approved" and chat.phase == "plan":
+                    entry = events._impl_entry(wave, chat.guide, cfg)
+                    respawn = chat.cwd != git.workdir(wave, entry, cfg) or chat.profile != cfg["roles"]["impl"]
+                    chat.phase = "impl"
+                recorded.append(events._record(wave, event["name"], record["guide"], cid, event["data"],
+                                               impl_entry=entry))
+        if respawn:
+            subprocess.Popen(WAVEDEV_ARGV + ["hook", harness, "respawn"],
+                             env=os.environ | {"WAVEDEV_WAVE": str(wave), "WAVEDEV_CHAT": cid},
+                             start_new_session=True, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for event in recorded:
             events._notify(wave, event)
     except Exception as exc:

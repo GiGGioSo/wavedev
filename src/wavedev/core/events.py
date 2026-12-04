@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import config, store
+from . import WavedevError, config, store
 
 
 def local_error(wave: Path, message: str) -> None:
@@ -22,7 +22,18 @@ def set_handle(wave, chat, **updates):
     store.write_json(path, handles)
 
 
-def _apply(wave, name, gid, chat, data, ts):
+def _impl_entry(wave, gid, cfg):
+    from . import git
+
+    if cfg["roles"]["impl"] not in cfg["chats"]:
+        raise WavedevError(f"unknown chat profile: {cfg['roles']['impl']}")
+    tree, branch = git.ensure_worktree(wave, gid, cfg["isolation"], cfg)
+    entry = dict(isolation=cfg["isolation"], worktree=tree, branch=branch)
+    entry["base"] = git.head(git.workdir(wave, entry, cfg))
+    return entry
+
+
+def _apply(wave, name, gid, chat, data, ts, impl_entry=None):
     from . import guides, history
 
     directory = store.wavedev_dir(wave)
@@ -90,12 +101,11 @@ def _apply(wave, name, gid, chat, data, ts):
     else:
         return
     if name in ("guide.started", "plan.approved") and state["phase"] == "impl":
-        cfg = guides.settings(wave, guides.lookup(wave, gid))
-        state.update(isolation=cfg["isolation"], base=guides.head(wave))
+        state.update(impl_entry or _impl_entry(wave, gid, guides.settings(wave, guides.lookup(wave, gid))))
     guides.save_state(wave, state)
 
 
-def _record(wave, name, guide, chat, data):
+def _record(wave, name, guide, chat, data, *, impl_entry=None):
     """Append and apply together; caller holds the wave lock."""
     path = store.wavedev_dir(wave) / "events.jsonl"
     previous = store.last_jsonl(path)
@@ -106,7 +116,7 @@ def _record(wave, name, guide, chat, data):
              "ts": datetime.now(UTC).isoformat(), "name": name,
              "guide": guide, "chat": chat, "data": shared}
     store.append_jsonl(path, event)
-    _apply(wave, name, guide, chat, data, event["ts"])
+    _apply(wave, name, guide, chat, data, event["ts"], impl_entry)
     return event
 
 

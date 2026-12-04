@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from wavedev.core import WavedevError, chats, events, guides, prompts, store
+from wavedev.core import WavedevError, chats, events, git, guides, prompts, store
 
 
 def native(wave, cid, name, data):
@@ -34,7 +34,7 @@ def test_hooks_transition_plan_and_route_answer(wave, fake_frontend):
     assert "/private/log" not in (wave / ".wavedev/events.jsonl").read_text()
     native(wave, cid, "plan.approved", {"plan": "approved plan"})
     state = guides.load_state(wave, "01")
-    assert (state["phase"], state["isolation"], state["base"]) == ("impl", "none", guides.head(wave))
+    assert (state["phase"], state["isolation"], state["base"]) == ("impl", "none", git.head(git.repo(wave)))
     assert state["seen"]["plan_approved"] == state["seen"]["impl_start"] == plan_start
     assert (wave / ".wavedev/plans/01.md").read_text() == "approved plan"
     assert chats.read(wave, cid)["role"] == "impl"
@@ -56,7 +56,7 @@ def test_prune_done_and_send_reopen(wave, fake_frontend):
     with pytest.raises(WavedevError):
         chats.start_chat(wave, "manager")
     assert chats.prune(wave, None, by=None) == []
-    events.emit(wave, "guide.done", "03", cid, {"head": guides.head(wave)})
+    events.emit(wave, "guide.done", "03", cid, {"head": git.head(git.repo(wave))})
     old = chats.handle(wave, cid)
     assert chats.prune(wave, None, by=None) == [cid]
     assert chats.read(wave, cid)["ended"] and not fake_frontend()["panes"][old]["alive"]

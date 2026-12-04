@@ -1,8 +1,7 @@
 import re
-import subprocess
 from pathlib import Path
 
-from . import WavedevError, config, store
+from . import WavedevError, config, events, git, store
 from .wave import Guide, load_guides
 
 
@@ -36,14 +35,9 @@ def settings(wave: Path, guide: Guide | None) -> dict:
     return config.resolve(wave, guide.meta, load_state(wave, guide.id)["overrides"])
 
 
-def _git(wave, *args):
-    repo = store.read_json(store.wavedev_dir(wave) / "wave.json")["repo"]
-    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
-
-
-def head(wave: Path) -> str | None:
-    result = _git(wave, "rev-parse", "--verify", "HEAD")
-    return result.stdout.strip() if not result.returncode else None
+def other_states(wave, gid):
+    directory = store.wavedev_dir(wave) / "guides"
+    return (store.read_json(p) for p in sorted(directory.glob("*.json")) if p.stem != gid)
 
 
 def write_report(wave: Path, gid: str, text: str) -> None:
@@ -66,33 +60,53 @@ def write_report(wave: Path, gid: str, text: str) -> None:
         history.snapshot(wave)
 
 
-def check_done(wave: Path, gid: str) -> list[str]:
-    guide = lookup(wave, gid)
-    state = load_state(wave, guide.id)
-    cfg = settings(wave, guide)
-    reasons = []
-    if not (wave / "reports" / f"{guide.id}.md").is_file():
-        reasons.append("report missing")
-    if state["phase"] != "impl":
-        reasons.append("guide is not implementing")
-    if cfg["code_changes"]:
-        base = state["base"]
-        if not base:
-            reasons.append("no base commit")
-        elif cfg["commit"]["instruct"]:
-            commits = _git(wave, "rev-list", "--count", f"{base}..HEAD")
-            if commits.returncode or int(commits.stdout) == 0:
-                reasons.append("no commits since base")
+def check_done(wave: Path, gid: str, *, finish_by: str | None = None) -> list[str]:
+    """Without a caller, check only; otherwise check and finish under the same lock."""
+    notices = []
+    with store.lock(wave):
+        guide = lookup(wave, gid)
+        gid = guide.id
+        state = load_state(wave, gid)
+        cfg = settings(wave, guide)
+        cwd = git.workdir(wave, state, cfg)
+        base, head = state["base"], git.head(cwd)
+        reasons, new = [], []
+        patch = None
+        if not (wave / "reports" / f"{gid}.md").is_file():
+            reasons.append("report missing")
+        if state["phase"] != "impl":
+            reasons.append("guide is not implementing")
+        if cfg["commit"]["instruct"]:
+            if base and head and base != head:
+                claimed = {c["sha"] for s in other_states(wave, gid) for c in s["commits"]}
+                claimed.update(c["sha"] for c in state["commits"])
+                commits = git.run(cwd, "rev-list", "--reverse", f"{base}..{head}").stdout.splitlines()
+                new = [sha for sha in commits if sha not in claimed]
+            if cfg["code_changes"] and not (state["commits"] or new):
+                reasons.append("no claimed or unclaimed commits since base")
+            if git.dirty_paths(cwd, state):
+                reasons.append("edited files have uncommitted changes")
         else:
-            diff = _git(wave, "diff", "--quiet", base, "--")
-            untracked = _git(wave, "ls-files", "--others", "--exclude-standard")
-            if diff.returncode not in (0, 1) or untracked.returncode:
-                reasons.append("could not check changes since base")
-            elif not diff.returncode and not untracked.stdout:
-                reasons.append("no changes since base")
-    if cfg["commit"]["instruct"] and state["edited"]:
-        repo = Path(store.read_json(store.wavedev_dir(wave) / "wave.json")["repo"]).resolve()
-        paths = [p for p in state["edited"] if (repo / p).resolve().is_relative_to(repo)]
-        if paths and _git(wave, "status", "--porcelain", "--", *paths).stdout:
-            reasons.append("edited files have uncommitted changes")
-    return reasons
+            if base:
+                patch = git.patch(cwd, base)
+            if cfg["code_changes"] and not patch:
+                reasons.append("no changes since base" if base else "no base commit")
+        if reasons or finish_by is None:
+            return reasons
+
+        if new:
+            git.update_claims(wave, state, (), new, ())
+            notices.append(events._record(wave, "commit.claimed", gid, finish_by, {"commits": new}))
+        if not cfg["commit"]["instruct"] or state["patch"]:
+            path = store.wavedev_dir(wave) / "patches" / f"{gid}.patch"
+            if patch:
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(patch)
+            else:
+                path.unlink(missing_ok=True)
+            state["patch"] = str(path.relative_to(wave)) if patch else None
+            save_state(wave, state)
+        notices.append(events._record(wave, "guide.done", gid, finish_by, {"head": head}))
+    for event in notices:
+        events._notify(wave, event)
+    return []

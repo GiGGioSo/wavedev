@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-from .core import WavedevError, chats, config, mcp, store, tools, wave
+from .core import WavedevError, chats, config, git, mcp, store, tools, wave
 
 
 def _plan(path, repo, profile, session):
@@ -60,12 +60,20 @@ def main(argv=None) -> int:
     why.add_argument("change")
     why.add_argument("text", nargs="+")
     command("changes", "list recorded changes").add_argument("guide", nargs="?", default=argparse.SUPPRESS)
+    commits = command("commits", "list or adjust a guide's claimed commits")
+    commits.add_argument("guide")
+    commits.add_argument("--add", nargs="+", default=argparse.SUPPRESS)
+    commits.add_argument("--remove", nargs="+", default=argparse.SUPPRESS)
     command("question", "show a chat's current question").add_argument("target")
     peek = command("peek", "show a chat's screen")
     peek.add_argument("target")
     peek.add_argument("--lines", type=int, default=40)
     command("prune", "close selected chats or idle and done workers").add_argument("chats", nargs="*")
     command("reopen", "resume a closed chat").add_argument("target")
+    worktree = command("worktree", "manage wave worktrees").add_subparsers(required=True)
+    remove = worktree.add_parser("remove", parents=[common])
+    remove.add_argument("id", nargs="?")
+    remove.add_argument("--delete-branch", action="store_true")
     hook = command("hook", "handle a native harness hook")
     hook.add_argument("harness")
     hook.add_argument("native")
@@ -91,6 +99,8 @@ def main(argv=None) -> int:
                 mcp.serve(path, args.chat, sys.stdin, sys.stdout)
             elif name == "manager":
                 print(chats.start_chat(path, name)["id"])
+            elif name == "worktree":
+                print(git.remove_worktree(path, args.id, args.delete_branch))
             else:
                 if name in ("send", "why") and "text" in params:
                     params["text"] = " ".join(params["text"])

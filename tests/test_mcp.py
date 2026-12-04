@@ -33,7 +33,7 @@ def test_mcp_exposes_and_enforces_chat_role(wave, role):
     names = {t["name"] for t in listed["result"]["tools"]}
     assert names == ({"report", "done"} if worker else {
         "status", "peek", "events", "question", "send", "start", "impl", "prune", "reopen",
-        "record_change", "why", "changes"})
+        "record_change", "why", "changes", "commit_propose", "commit", "commits"})
     assert not success["result"]["isError"] and success["result"]["content"][0]["type"] == "text"
     assert refusal["result"]["isError"]
     assert guides.load_state(wave, "02")["phase"] == "todo"
