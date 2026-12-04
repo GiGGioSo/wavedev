@@ -60,6 +60,8 @@ Delivery roadmap for v2.0, derived from `DESIGN.md` §16. Each milestone ends wi
 - `when` / `triggers` / `cancel_trigger` / `triggers approve` work end-to-end: triggers remove under lock before detached spawn, cancel if all guides drop, and `triggers approve` refuses when `WAVEDEV_CHAT` is set.
 - Outbound `[[on]]` handlers run detached with event JSON on stdin and log to `local/handlers.log`.
 
+**Carry-over from M3:** `history.py` records `change.recorded`/`guide.behind` via `events._record` only, never `events._notify`; route them through the notify/handler path so `[[on]]` and `notify.events` see them.
+
 ---
 
 ## Out of Scope (Post-v2.0)
