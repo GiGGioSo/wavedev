@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from . import WavedevError, chats, events, guides, store
+from . import WavedevError, chats, events, guides, history, store
 from . import wave as waves
 
 
@@ -14,7 +14,13 @@ _TOOLS = {
     "peek": ("Read the last lines of a chat screen.", {"target": _STRING}, {"lines": _COUNT}),
     "events": ("Read recent events, or page forward after a sequence number.", {}, {"since": _COUNT, "limit": _COUNT}),
     "question": ("Read the current question or screen for a chat.", {"target": _STRING}, {}),
-    "send": ("Send a message to a chat or guide.", {"target": _STRING, "text": _STRING}, {}),
+    "send": ("Send text or a guide update to a chat or guide.", {"target": _STRING},
+             {"text": _STRING, "guide_update": {"type": "boolean"}}),
+    "record_change": ("Record an amend, add, split, merge, drop or index change.",
+                      {"kind": _STRING, "guides": _STRINGS, "why": _STRING},
+                      {"question": _STRING, "split_from": _STRING, "merged_into": _STRING}),
+    "why": ("Set the reason for a recorded change.", {"change": _STRING, "text": _STRING}, {}),
+    "changes": ("List recorded changes, optionally for one guide.", {}, {"guide": _STRING}),
     "start": ("Start workers for the specified guides.", {"guides": _STRINGS}, {}),
     "impl": ("Approve a guide's plan and enter implementation.", {"guide": _STRING}, {}),
     "prune": ("Close selected chats, or idle and done workers when omitted.", {}, {"chats": _STRINGS}),
@@ -71,7 +77,9 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
     _validate(name, args)
     match name:
         case "status":
-            return waves.status_text(wave, args.get("all", False))
+            with store.lock(wave):
+                history.snapshot(wave)
+                return waves.status_text(wave, args.get("all", False))
         case "peek":
             return chats.peek(wave, args["target"], args.get("lines", 40))
         case "events":
@@ -85,7 +93,21 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
         case "question":
             return json.dumps(chats.question(wave, args["target"]))
         case "send":
-            return chats.send(wave, args["target"], args["text"], caller)
+            return chats.send(wave, args["target"], args.get("text"), caller, guide_update=args.get("guide_update", False))
+        case "record_change":
+            question = None
+            if "question" in args:
+                cid = chats.resolve_target(wave, args["question"])
+                rows = store.read_jsonl(store.wavedev_dir(wave) / "events.jsonl")
+                seq = next((e["seq"] for e in reversed(rows) if e["chat"] == cid and e["name"] == "chat.waiting"), None)
+                question = {"chat": cid, "event": seq}
+            by = {"chat": caller} if caller else {"user": True}
+            return json.dumps(history.record(wave, args["kind"], args["guides"], args["why"], by,
+                                             question, args.get("split_from"), args.get("merged_into")))
+        case "why":
+            return json.dumps(history.set_why(wave, args["change"], args["text"]))
+        case "changes":
+            return json.dumps(history.changes(wave, args.get("guide")))
         case "start":
             return "\n".join(chats.start_guides(wave, args["guides"], caller))
         case "impl":

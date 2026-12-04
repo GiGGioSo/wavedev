@@ -23,7 +23,7 @@ def set_handle(wave, chat, **updates):
 
 
 def _apply(wave, name, gid, chat, data, ts):
-    from . import guides
+    from . import guides, history
 
     directory = store.wavedev_dir(wave)
     path = directory / "chats" / f"{chat}.json" if chat and Path(chat).name == chat else None
@@ -47,7 +47,8 @@ def _apply(wave, name, gid, chat, data, ts):
             record = None
         if record is not None:
             store.write_json(path, record)
-    if not gid or name not in ("guide.started", "plan.approved", "guide.done", "file.edited", "message.sent"):
+    if not gid or name not in ("guide.started", "plan.approved", "guide.done", "file.edited",
+                               "message.sent", "guide_update.sent"):
         return
     if not (len(gid) == 2 and gid.isdigit()):
         raise ValueError(f"invalid guide ID: {gid}")
@@ -56,8 +57,12 @@ def _apply(wave, name, gid, chat, data, ts):
         chat = data["chat"]
         state["phase"] = data["phase"]
         state["chats"].append(chat)
+        sha = history.snapshot(wave)
+        state["seen"][f"{state['phase']}_start"] = state["seen"]["last_sent"] = sha
     elif name == "plan.approved" and state["phase"] == "plan":
         state["phase"] = "impl"
+        sha = history.snapshot(wave)
+        state["seen"].update(plan_approved=sha, impl_start=sha)
         if data.get("plan"):
             plans = directory / "plans"
             plans.mkdir(exist_ok=True)
@@ -70,11 +75,16 @@ def _apply(wave, name, gid, chat, data, ts):
         store.write_json(worker, record)
     elif name == "guide.done":
         state.update(phase="done", head=data["head"])
+        state["seen"]["done"] = history.snapshot(wave)
     elif name == "file.edited" and chat:
         for edited in data["paths"]:
             workers = state["edited"].setdefault(edited, [])
             if chat not in workers:
                 workers.append(chat)
+    elif name == "guide_update.sent":
+        state["seen"]["last_sent"] = data["version"]
+        if state["phase"] == "done":
+            state["phase"] = "impl"
     elif name == "message.sent" and state["phase"] == "done":
         state["phase"] = "impl"
     else:

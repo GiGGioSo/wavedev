@@ -20,6 +20,8 @@ def test_hooks_transition_plan_and_route_answer(wave, fake_frontend):
     record = chats.read(wave, cid)
     assert (cid, record["role"], record["profile"], record["guide"]) == ("01-a", "plan", "default", "01")
     assert guides.load_state(wave, "01")["chats"] == [cid]
+    plan_start = guides.load_state(wave, "01")["seen"]["plan_start"]
+    assert plan_start and plan_start == guides.load_state(wave, "01")["seen"]["last_sent"]
     assert record["session"] and guides.load_state(wave, "01")["base"] is None
     pane = fake_frontend()["panes"][chats.handle(wave, cid)]
     assert pane["argv"] == ["sh", str(wave / f".wavedev/local/run/{cid}.sh")]
@@ -33,6 +35,7 @@ def test_hooks_transition_plan_and_route_answer(wave, fake_frontend):
     native(wave, cid, "plan.approved", {"plan": "approved plan"})
     state = guides.load_state(wave, "01")
     assert (state["phase"], state["isolation"], state["base"]) == ("impl", "none", guides.head(wave))
+    assert state["seen"]["plan_approved"] == state["seen"]["impl_start"] == plan_start
     assert (wave / ".wavedev/plans/01.md").read_text() == "approved plan"
     assert chats.read(wave, cid)["role"] == "impl"
     native(wave, cid, "file.edited", {"paths": ["src/file", "src/file"]})

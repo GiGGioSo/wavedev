@@ -118,3 +118,21 @@ def test_cli_worker_lifecycle(wave, fake_frontend, capsys):
     reopened, = [p for p in fake_frontend()["panes"].values() if p["alive"]]
     assert reopened["chat"] == worker and store.read_json(record)["status"] == "idle"
     assert run("reopen", worker) == 1
+
+
+def test_status_catches_drift_and_why_resolves_it(wave, capsys):
+    def run(*args):
+        assert cli.main(["--wave", str(wave), *args]) == 0
+        return capsys.readouterr().out
+
+    guide = wave / "01_feature.md"
+    guide.write_text("# Feature\n")
+    run("status")
+    guide.write_text("# Feature\nLimit concurrent writes.\n")
+    status = run("status")
+    drift = json.loads(run("changes", "01"))[-1]
+    assert drift["kind"] == "drift" and drift["why"] is None and drift["by"] == {"user": True}
+    assert f"reason missing: {drift['id']}" in status
+    run("why", drift["id"], "Prevent", "races")
+    assert json.loads(run("changes"))[-1] == drift | {"why": "Prevent races"}
+    assert f"reason missing: {drift['id']}" not in run("status")

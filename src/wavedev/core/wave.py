@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -45,6 +46,39 @@ def parse_front_matter(text: str) -> tuple[dict, str]:
     return meta, text[end.end():]
 
 
+def set_front_matter(path: Path, updates: dict) -> None:
+    if updates.keys() - {"status", "dropped_reason", "merged_into", "split_from"}:
+        raise WavedevError("unsupported guide front matter update")
+    text = path.read_bytes().decode("utf-8")
+    parse_front_matter(text)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    start = _DELIMITER.match(text)
+    if not start:
+        text = "---" + newline + "---" + newline + text
+        start = _DELIMITER.match(text)
+    end = _DELIMITER.search(text, start.end())
+    block = text[start.end():end.start()]
+    values = {key: json.dumps(value, ensure_ascii=False) for key, value in updates.items()}
+    # YAML offsets locate only the scalar, leaving quoting, nested keys and comments elsewhere intact.
+    node = yaml.compose(block)
+    for key, value in reversed(node.value if node else []):
+        if key.value not in values:
+            continue
+        begin, finish = value.start_mark.index, value.end_mark.index
+        replacement = values.pop(key.value)
+        if begin and block[begin - 1] == ":":
+            replacement = " " + replacement
+        if block[begin:finish].endswith("\n"):
+            replacement += newline
+        block = block[:begin] + replacement + block[finish:]
+    block += "".join(f"{key}: {value}{newline}" for key, value in values.items())
+    text = text[:start.end()] + block + text[end.start():]
+    meta, _ = parse_front_matter(text)
+    if any(meta.get(key) != value for key, value in updates.items()):
+        raise WavedevError(f"{path}: cannot update front matter {sorted(updates)}")
+    path.write_bytes(text.encode("utf-8"))
+
+
 def _guide_id(value) -> str:
     text = str(value)
     if not re.fullmatch(r"[0-9]{1,2}", text) or int(text) == 0:
@@ -89,6 +123,8 @@ def load_guides(wave: Path) -> list[Guide]:
 
 
 def create(wave: Path, repo: Path) -> dict:
+    from . import history
+
     wave = wave.resolve()
     directory = store.wavedev_dir(wave)
     with store.lock(wave):
@@ -101,6 +137,7 @@ def create(wave: Path, repo: Path) -> dict:
         record = {"id": wave.name, "created": datetime.now(UTC).isoformat(),
                   "repo": str(repo), "planner": None, "manager": None}
         store.write_json(directory / "wave.json", record)
+        history.ensure(wave)
     events.emit(wave, "wave.created")
     return record
 
@@ -145,6 +182,7 @@ def find_wave(cwd: Path, wave_arg: str | None = None, env: Mapping | None = None
 
 
 def status_text(wave: Path, show_all: bool = False) -> str:
+    from . import history
     from .guides import load_state
 
     directory = store.wavedev_dir(wave)
@@ -153,12 +191,20 @@ def status_text(wave: Path, show_all: bool = False) -> str:
     for role in ("planner", "manager"):
         if record.get(role):
             lines.append(f"{role}: {record[role]}")
+    current = history.head(wave)
     for guide in load_guides(wave):
         if guide.status == "dropped" and not show_all:
             continue
         state = load_state(wave, guide.id)
         phase = state["phase"] if guide.status == "active" else "dropped"
         parts = [f"{guide.id}  {phase:<7}  {guide.title}"]
+        current_version = history.version(wave, guide.id, current)
+        parts.append(f"v{current_version}")
+        sent = state["seen"]["last_sent"]
+        if sent:
+            sent_version = history.version(wave, guide.id, sent)
+            if sent_version != current_version:
+                parts.append(f"behind v{sent_version}→v{current_version}")
         if phase == "dropped":
             if guide.merged_into:
                 parts.append(f"merged into {guide.merged_into}")
@@ -173,4 +219,8 @@ def status_text(wave: Path, show_all: bool = False) -> str:
                 raise WavedevError(f"missing chat record: {chat_id}")
             parts.append(f"{chat_id} {chat['status']}")
         lines.append("  ".join(parts))
+    for change in history.changes(wave):
+        if change["why"] is None:
+            author = change["by"].get("chat", "user")
+            lines.append(f"reason missing: {change['id']} {','.join(change['guides'])} (by {author})")
     return "\n".join(lines)

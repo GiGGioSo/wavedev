@@ -54,7 +54,12 @@ def main(argv=None) -> int:
     command("impl", "approve a guide's plan").add_argument("guide")
     send = command("send", "send a message to a chat")
     send.add_argument("target")
-    send.add_argument("text", nargs="+")
+    send.add_argument("text", nargs="*", default=argparse.SUPPRESS)
+    send.add_argument("--guide-update", action="store_true")
+    why = command("why", "set the reason for a recorded change")
+    why.add_argument("change")
+    why.add_argument("text", nargs="+")
+    command("changes", "list recorded changes").add_argument("guide", nargs="?", default=argparse.SUPPRESS)
     command("question", "show a chat's current question").add_argument("target")
     peek = command("peek", "show a chat's screen")
     peek.add_argument("target")
@@ -87,7 +92,7 @@ def main(argv=None) -> int:
             elif name == "manager":
                 print(chats.start_chat(path, name)["id"])
             else:
-                if name == "send":
+                if name in ("send", "why") and "text" in params:
                     params["text"] = " ".join(params["text"])
                 if name == "prune" and not params["chats"]:
                     del params["chats"]

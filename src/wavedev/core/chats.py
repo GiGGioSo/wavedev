@@ -250,23 +250,25 @@ def impl(wave, gid, by) -> None:
     events._notify(wave, event)
 
 
+def _resume(chat, cfg, record, prompt):
+    harness = load_adapter("harness", record["harness"], cfg, chat.wave)
+    _launch(chat, cfg, harness, "resume", prompt)
+    record.update(status="working" if prompt else "idle", question=None, ended=None)
+    store.write_json(_path(chat.wave, chat.id), record)
+
+
 def reopen(wave, target, prompt=None) -> str:
     with store.lock(wave):
         chat, cfg, record = _current(wave, target)
         pane = handle(wave, chat.id)
         if pane and _frontend(wave, cfg).alive(pane):
             raise WavedevError(f"chat {chat.id} is already open")
-        harness = load_adapter("harness", record["harness"], cfg, wave)
-        _launch(chat, cfg, harness, "resume", prompt)
-        record.update(status="working" if prompt else "idle", question=None, ended=None)
-        store.write_json(_path(wave, chat.id), record)
+        _resume(chat, cfg, record, prompt)
     return chat.id
 
 
-def send(wave, target, text, by: str | None) -> str:
-    chat, cfg, record = _current(wave, target, active=True)
-    if by == "planner":
-        text = prompts.render(wave, "answer", cfg, {}, {"text": text})
+def _deliver(chat, cfg, record, text):
+    wave = chat.wave
     pane = handle(wave, chat.id)
     frontend = _frontend(wave, cfg)
     if pane and frontend.alive(pane):
@@ -276,8 +278,45 @@ def send(wave, target, text, by: str | None) -> str:
             frontend.keys(pane, *harness.dismiss_keys())
         frontend.type_text(pane, text)
     else:
-        reopen(wave, chat.id, prompt=text)
-    events.emit(wave, "message.sent", chat.guide, chat.id, {"by": by})
+        _resume(chat, cfg, record, text)
+
+
+def _guide_update(chat, cfg):
+    from . import history
+
+    wave, gid = chat.wave, chat.guide
+    if gid is None:
+        raise WavedevError("guide update requires a worker with a guide")
+    sha = history.snapshot(wave)
+    state = guides.load_state(wave, gid)
+    since = state["seen"]["last_sent"]
+    if since is None:
+        raise WavedevError(f"guide {gid} has no last-sent version")
+    if not history.is_behind(wave, gid, state):
+        raise WavedevError(f"guide {gid} is not behind")
+    reasons = []
+    for change in history.changes_since(wave, gid, since):
+        by = change["by"].get("chat", "user")
+        reasons.append(f"{change['id']} ({change['kind']}, {by}): {change['why'] or 'reason missing'}")
+    variables = dict(guide=gid, from_version=history.version(wave, gid, since), to_version=history.version(wave, gid, sha),
+                     reasons="\n".join(reasons), diff=history.diff(wave, gid, since))
+    return prompts.render(wave, "guide-update", cfg, {}, variables), sha
+
+
+def send(wave, target, text: str | None, by: str | None, *, guide_update=False) -> str:
+    if (text is not None) == guide_update:
+        raise WavedevError("send requires exactly one of text or guide_update=true")
+    with store.lock(wave):
+        chat, cfg, record = _current(wave, target, active=True)
+        data = {"by": by}
+        if guide_update:
+            text, data["version"] = _guide_update(chat, cfg)
+        elif by == "planner":
+            text = prompts.render(wave, "answer", cfg, {}, {"text": text})
+        _deliver(chat, cfg, record, text)
+        name = "guide_update.sent" if guide_update else "message.sent"
+        event = events._record(wave, name, chat.guide, chat.id, data)
+    events._notify(wave, event)
     return chat.id
 
 

@@ -47,6 +47,8 @@ def head(wave: Path) -> str | None:
 
 
 def write_report(wave: Path, gid: str, text: str) -> None:
+    from . import history
+
     guide = lookup(wave, gid)
     pieces = re.split(r"^##[ \t]+(.*?)[ \t]*\r?$", text, flags=re.MULTILINE)
     if pieces[0].strip() or pieces[1::2] != ["Summary", "Checks"]:
@@ -61,6 +63,7 @@ def write_report(wave: Path, gid: str, text: str) -> None:
         path = wave / "reports" / f"{guide.id}.md"
         path.parent.mkdir(exist_ok=True)
         path.write_bytes(data)
+        history.snapshot(wave)
 
 
 def check_done(wave: Path, gid: str) -> list[str]:
