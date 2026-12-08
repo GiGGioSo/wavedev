@@ -1,0 +1,63 @@
+"""Shared contract every built-in adapter must honour (DESIGN §8, §9)."""
+
+import importlib
+from pathlib import Path
+
+import pytest
+
+from wavedev.core.chats import Chat, Launch
+
+HARNESSES = ["claude", "codex", "omp"]
+FRONTENDS = ["tmux", "tern", "none"]
+
+
+def harness(name):
+    return importlib.import_module(f"wavedev.adapters.harness.{name}")
+
+
+def frontend(name):
+    return importlib.import_module(f"wavedev.adapters.frontend.{name}")
+
+
+@pytest.fixture
+def chat(tmp_path):
+    return Chat(id="01-a", role="impl", guide="01", phase="impl", profile="default", settings={},
+                model="m", session=None, cwd=tmp_path, add_dirs=[], tools=["report", "done"],
+                mcp_argv=["wavedev", "mcp"], hook_argv=["wavedev", "hook", "x"], wave=tmp_path)
+
+
+@pytest.mark.parametrize("name", HARNESSES)
+def test_harness_contract(name, chat):
+    adapter = harness(name)
+    assert adapter.NAME == name
+    assert adapter.CAPS <= {"preset_session", "plan_mode", "question_forms", "plan_capture", "mcp"}
+    if "preset_session" in adapter.CAPS:
+        chat.session = "00000000-0000-0000-0000-000000000000"
+    launched = adapter.launch(chat, "start", "hello")
+    assert isinstance(launched, Launch) and all(isinstance(arg, str) for arg in launched.argv)
+    chat.session = None
+    with pytest.raises(ValueError):
+        adapter.launch(chat, "resume", None)
+    chat.session = "00000000-0000-0000-0000-000000000000"
+    with pytest.raises(ValueError):
+        adapter.launch(chat, "ask", "q")
+    assert adapter.translate("NoSuchNative", {}, chat) == []
+    assert adapter.own_session({}) is None
+    keys = adapter.dismiss_keys()
+    assert keys and all(isinstance(key, str) for key in keys)
+    found = adapter.transcript(chat, None)
+    assert found is None or isinstance(found, Path)
+
+
+@pytest.mark.parametrize("name", FRONTENDS)
+def test_frontend_contract(name):
+    adapter = frontend(name)
+    assert adapter.NAME == name
+    assert adapter.CAPS <= {"type", "respawn", "status", "layout", "passthrough"}
+    required = {"open", "alive", "capture", "close", "own_handle"}
+    for cap, functions in {"type": {"type_text", "keys"}, "respawn": {"respawn"}, "status": {"status"}}.items():
+        if cap in adapter.CAPS:
+            required |= functions
+    assert all(callable(getattr(adapter, fn, None)) for fn in required)
+    # Outside any pane of this frontend, a process owns no handle.
+    assert adapter.own_handle({}, 0) is None or name == "none"

@@ -7,8 +7,7 @@ from pathlib import Path
 from .core import WavedevError, chats, config, git, mcp, store, tools, wave
 
 
-def _plan(path, repo, profile, session):
-    path = path.resolve()
+def _prepare_wave(path, repo, profile=None, session=None):
     directory = store.wavedev_dir(path)
     settings = {k: v for k, v in (("profile", profile), ("session", session)) if v is not None}
     if (directory / "wave.json").exists():
@@ -28,9 +27,30 @@ def _plan(path, repo, profile, session):
                     quoted = json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
                     stream.write(f"{key} = {quoted}\n")
         wave.create(path, repo)
-        if wave.repo_git_dir(repo) is not None:
-            wave.write_pointer(repo, path)
-    return chats.start_chat(path, "planner")["id"]
+
+
+def _open(path, cid):
+    argv = chats.open_argv(path, cid)
+    os.execv(argv[0], argv)
+
+
+def _tool(args):
+    try:
+        if not (caller := os.environ.get("WAVEDEV_CHAT")) or not os.environ.get("WAVEDEV_WAVE"):
+            raise WavedevError("WAVEDEV_CHAT and WAVEDEV_WAVE are required")
+        path = wave.find_wave(Path.cwd(), os.environ["WAVEDEV_WAVE"])
+        if args.list and not args.name:
+            with store.lock(path):
+                result = tools.schemas(tools.for_role(chats.read(path, caller)["role"]))
+        elif args.json and args.name:
+            result = {"ok": True, "text": tools.call(path, args.name, json.load(sys.stdin), caller)}
+        else:
+            raise WavedevError("use tool --list or tool <name> --json")
+    except Exception as exc:  # Every tool failure uses the same machine-readable envelope.
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 1
+    print(json.dumps(result))
+    return 0
 
 
 def main(argv=None) -> int:
@@ -45,10 +65,20 @@ def main(argv=None) -> int:
     command("status", "show wave and guide state").add_argument("--all", action="store_true")
     command("use", "set this repository's active wave").add_argument("wave_dir", type=Path)
     plan = command("plan", "start the wave's planner")
-    plan.add_argument("wave_dir", type=Path)
-    plan.add_argument("--repo", type=Path, default=Path.cwd())
+    up = command("up", "adopt the current harness session as planner")
+    for sub in (plan, up):
+        sub.add_argument("wave_dir", type=Path)
+        sub.add_argument("--repo", type=Path, default=Path.cwd())
+        sub.add_argument("--session")
+    up.add_argument("--harness")
     plan.add_argument("--profile")
-    plan.add_argument("--session")
+    command("open", "run a chat in this terminal").add_argument("target")
+    command("setup", "configure a harness for wavedev").add_argument("harness")
+    tool = command("tool", "list or call chat tools")
+    tool.add_argument("name", nargs="?")
+    mode = tool.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--list", action="store_true")
+    mode.add_argument("--json", action="store_true")
     command("manager", "start the wave's manager")
     command("start", "start worker chats").add_argument("guides", nargs="+")
     command("impl", "approve a guide's plan").add_argument("guide")
@@ -89,8 +119,28 @@ def main(argv=None) -> int:
         elif args.command == "use":
             wave.write_pointer(cwd, args.wave_dir)
             print(args.wave_dir.resolve())
-        elif args.command == "plan":
-            print(_plan(args.wave_dir, args.repo, args.profile, args.session))
+        elif args.command == "tool":
+            return _tool(args)
+        elif args.command == "setup":
+            adapter = chats.load_builtin("harness", args.harness)
+            if not hasattr(adapter, "setup"):
+                raise WavedevError(f"{args.harness} needs no setup")
+            print(adapter.setup())
+        elif args.command in ("plan", "up"):
+            path = args.wave_dir.resolve()
+            if args.command == "up":
+                session = chats.detect_session(path, config.resolve(path), args.harness, args.session, os.environ)
+                _prepare_wave(path, args.repo)
+                record = chats.adopt(path, session)
+            else:
+                _prepare_wave(path, args.repo, args.profile, args.session)
+                record = chats.start_chat(path, "planner")
+            repo = Path(record["cwd"])
+            if wave.repo_git_dir(repo) is not None:
+                wave.write_pointer(repo, path)
+            print("wavedev open planner" if args.command == "up" else chats.launch_hint(path, "planner"), flush=True)
+            if args.command == "plan" and config.resolve(path)["frontend"] == "none":
+                _open(path, "planner")
         else:
             params = vars(args)
             name = params.pop("command")
@@ -98,7 +148,9 @@ def main(argv=None) -> int:
             if name == "mcp":
                 mcp.serve(path, args.chat, sys.stdin, sys.stdout)
             elif name == "manager":
-                print(chats.start_chat(path, name)["id"])
+                print(chats.launch_hint(path, chats.start_chat(path, name)["id"]))
+            elif name == "open":
+                _open(path, args.target)
             elif name == "worktree":
                 print(git.remove_worktree(path, args.id, args.delete_branch))
             else:
@@ -107,7 +159,7 @@ def main(argv=None) -> int:
                 if name == "prune" and not params["chats"]:
                     del params["chats"]
                 print(tools.call(path, name, params, caller=None))
-    except (WavedevError, OSError) as exc:
+    except (WavedevError, OSError, ValueError) as exc:
         print(f"wavedev: {exc}", file=sys.stderr)
         return 1
     return 0

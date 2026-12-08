@@ -313,6 +313,7 @@ If the check fails, the tool returns the reasons to the agent and nothing change
 | `plan.approved` | adapter, or the `impl` command | `plan` text if available |
 | `file.edited` | adapter | `paths` |
 | `chat.ended` | adapter, or `local/run/<chat>.sh` on process exit | |
+| `chat.session_switched` | adapter (omp: a new session inside the same process, e.g. plan approval) | `previous_session`, `session`; applied only when `previous_session` matches the chat's session |
 | `wave.created`, `guide.started`, `guide.done`, `guide.behind` | core | |
 | `change.recorded` | core | change id, kind |
 | `message.sent`, `findings.sent`, `guide_update.sent` | core | |
@@ -336,13 +337,14 @@ NAME = "claude"
 CAPS = {"preset_session", "ask", "plan_mode", "question_forms", "plan_capture", "mcp"}
 
 def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
-    """mode: start | resume | ask.
+    """mode: start | resume (ask: not in v2.0; adapters raise ValueError).
     Returns Launch(argv, env, files). The adapter wires in its own hooks (to `wavedev hook <NAME> <native>`)
     and the chat's tools (`chat.tools`, served by `chat.mcp_argv`). For mode="resume" with chat.phase == "impl",
     the adapter leaves plan mode itself."""
 
-def own_session(env: dict) -> str | None:
-    """The session id of the chat running this process (for `up`). [verify]"""
+def own_session(env: Mapping) -> str | None:
+    """The session id of the chat running this process (for `up`): claude `CLAUDE_CODE_SESSION_ID` (checked),
+    codex `CODEX_THREAD_ID` (checked), omp `PI_SESSION_ID` (checked)."""
 
 def translate(native: str, payload: dict, chat: Chat) -> list[Event]:
     """Native hook → shared events, plus any optional '<NAME>.*' events."""
@@ -350,8 +352,11 @@ def translate(native: str, payload: dict, chat: Chat) -> list[Event]:
 def dismiss_keys() -> list[str]:
     """Keys that close an open question form, e.g. ["Escape"]."""
 
-def transcript(chat: Chat) -> Path | None:
-    """Session file to export (from local/handles.json transcript_path or harness lookup)."""
+def transcript(chat: Chat, transcript_path: str | None) -> Path | None:
+    """Session file to export; core passes local/handles.json transcript_path (or None → harness lookup)."""
+
+def setup() -> str:
+    """Optional one-time machine setup, run by `wavedev setup <harness>` (codex only)."""
 ```
 
 `Chat` carries:
@@ -367,14 +372,14 @@ Hooks reach wavedev through `wavedev hook <harness> <native>`, with the payload 
 
 | | claude | codex | omp |
 |---|---|---|---|
-| session | preset `--session-id` | `thread-id` from the first hook | session file, from the extension's `session_start` |
+| session | preset `--session-id` | `thread-id` from the first hook | session id from the extension's `session_start`; the session file goes to `local/handles.json` and `--resume <file>` resumes across cwds (checked) |
 | hooks | `--settings` JSON (per launch) | `wavedev setup codex`, once: writes hooks to `~/.codex/hooks.json`, the user trusts them in `/hooks`; each hook exits immediately unless `WAVEDEV_CHAT` is set | `-e data/omp/wavedev.ts` |
-| tools | `--mcp-config` JSON | `-c mcp_servers.wavedev.{command,args}` (runs outside the sandbox) | extension `registerTool` → `wavedev tool <name>` |
-| plan.proposed/approved | `PreToolUse`/`PostToolUse(ExitPlanMode)`; plan = `tool_input.plan` | `permission_mode` change; plan = `last_assistant_message` **[verify]** | `plan_review_requested`/`_resolved`; plan file **[verify]** |
-| question | `PreToolUse(AskUserQuestion)` input; `Notification` for permissions | `PermissionRequest`; forms **[verify]** | `ask` tool arguments |
-| file.edited | `PostToolUse(Edit\|Write\|MultiEdit\|NotebookEdit)` | `PostToolUse(apply_patch)` **[verify]** | `tool_execution_end` for edit/write |
+| tools | `--mcp-config` JSON | `-c mcp_servers.wavedev.{command,args}` (runs outside the sandbox) | extension `registerTool` from `wavedev tool --list`, calling `wavedev tool <name> --json` (args JSON on stdin) |
+| plan.proposed/approved | `PreToolUse`/`PostToolUse(ExitPlanMode)`; plan = `tool_input.plan` | none: codex 0.166 hooks report `permission_mode` from the approval policy, never plan mode (checked in source), so plan → impl only via `wavedev impl` | plan review requested/resolved; plan text (checked live) |
+| question | `PreToolUse(AskUserQuestion)` input; `Notification` for permissions | `PermissionRequest` (question in `tool_input.description`); forms = `PreToolUse(request_user_input)`, only when the codex `default_mode_request_user_input` feature is on; Escape emits `Interrupt` → `chat.idle` (checked live) | `ask` tool arguments (checked live) |
+| file.edited | `PostToolUse(Edit\|Write\|MultiEdit\|NotebookEdit)` | `PostToolUse(apply_patch)`, paths parsed from `tool_input.command` (checked live) | `tool_execution_end` for edit/write (checked live) |
 | ask | `-p --resume --fork-session` | `exec fork --ephemeral`, read-only | `-p --fork`, read-only tools |
-| forms off | `--disallowedTools AskUserQuestion` | **[verify]** | `--tools` without `ask` |
+| forms off | `--disallowedTools AskUserQuestion` | `-c tools.experimental_request_user_input.enabled=false` (checked in source) | per-launch `ask.enabled = false` overlay, keeping the user's other tools (checked live) |
 | transcript | `transcript_path` from hooks | `transcript_path` from hooks | session file |
 
 Folder trust (checked): Claude 2.1.311 trusts a new folder under an already-trusted folder without asking. Worktrees under `<repo>/.wavedev-worktrees/` therefore inherit the repo's trust. Codex reads hooks for a linked worktree from the main checkout's project layer.
@@ -385,23 +390,21 @@ Folder trust (checked): Claude 2.1.311 trusts a new folder under an already-trus
 NAME = "tmux"
 CAPS = {"type", "layout", "status", "respawn", "passthrough"}
 
-def open(wave, chat_id, label, argv, env, cwd) -> str: ...      # returns a handle
-def respawn(handle, argv, env, cwd) -> str: ...                 # may return a new handle (tern)
+def open(session, chat_id, label, argv, cwd) -> str | None: ...  # a handle; None = cannot open panes (none)
+def respawn(handle, argv, cwd) -> str: ...                     # may return a new handle (tern)
 def alive(handle) -> bool: ...
-def exists(handle) -> bool: ...
 def type_text(handle, text, submit=True): ...                   # requires "type"
 def keys(handle, *keys): ...                                    # requires "type"
 def capture(handle, lines) -> str: ...                          # peek, and the question fallback
 def close(handle): ...
-def set_label(handle, text): ...
-def status(wave, text): ...                                     # status line; no-op if unsupported
+def status(session, text): ...                                  # requires "status"
 def own_handle(env, pid) -> str | None: ...                     # which pane this process runs in
 def layout(mode, handles): ...                                  # optional
 def passthrough(args) -> str: ...                               # optional
 ```
 
 `none` frontend (minimal, not a recommended way of working; tmux is the lightweight option):
-- `wavedev open <chat>` runs the chat in the current terminal (`exec`); the handle is `pid:<n>`.
+- `open` returns no handle; `start`/`plan`/`manager` print `wavedev open <chat>`. `wavedev open <chat>` runs the chat in the current terminal (`exec`); it works on any frontend and records `own_handle` (the tmux/tern pane, else `pid:<n>`).
 - It has no `type` capability. `send` always fails: to a live chat with "type it in its terminal", to a closed chat with "open it first".
 
 ## 10. Tools

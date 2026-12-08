@@ -155,7 +155,7 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
         case "changes":
             return json.dumps(history.changes(wave, args.get("guide")))
         case "start":
-            return "\n".join(chats.start_guides(wave, args["guides"], caller))
+            return "\n".join(chats.launch_hint(wave, cid) for cid in chats.start_guides(wave, args["guides"], caller))
         case "impl":
             chats.impl(wave, args["guide"], caller)
             return args["guide"]

@@ -37,6 +37,15 @@ def open(session: str, chat_id: str, label: str, argv: list[str], cwd: Path) -> 
     else:
         cmd = ["new-session", "-d", "-s", session]
     pane = _run(*cmd, "-n", label, "-c", cwd, "-P", "-F", "#{pane_id}", "--", *argv).stdout.strip()
+    return _stamp(pane)
+
+
+def own_handle(env, pid):
+    pane = env.get("TMUX_PANE")
+    return _stamp(pane) if pane and env.get("TMUX") else None
+
+
+def _stamp(pane):
     token = uuid4().hex
     _run("set-option", "-p", "-t", pane, "@wavedev", token)
     return f"{pane}:{token}"

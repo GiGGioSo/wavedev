@@ -1,5 +1,6 @@
 import json
 import shlex
+from pathlib import Path
 
 from wavedev.core.chats import Chat, Launch
 
@@ -12,10 +13,12 @@ _MATCHERS = {"SessionStart": None, "UserPromptSubmit": None, "Stop": None, "Noti
 
 
 def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
+    if mode not in ("start", "resume"):
+        raise ValueError(f"unsupported Claude launch mode: {mode}")
     if not chat.session:
         raise ValueError("Claude requires a session id")
     model, _, effort = chat.model.partition(":")
-    argv = [NAME, {"start": "--session-id", "resume": "--resume"}[mode], chat.session,
+    argv = [NAME, "--resume" if mode == "resume" else "--session-id", chat.session,
             "--model", model, "--settings", "{files}/settings.json", "--mcp-config", "{files}/mcp.json"]
     if effort:
         argv += ["--effort", effort]
@@ -77,3 +80,12 @@ def translate(native: str, payload: dict, chat: Chat) -> list[dict]:
 
 def dismiss_keys() -> list[str]:
     return ["Escape"]
+
+
+def own_session(env):
+    return env.get("CLAUDE_CODE_SESSION_ID") or None
+
+
+def transcript(chat, transcript_path):
+    path = Path(transcript_path) if transcript_path else None
+    return path if path and path.is_file() else None

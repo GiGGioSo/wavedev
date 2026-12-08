@@ -28,7 +28,8 @@ def test_hooks_transition_plan_and_route_answer(wave, fake_frontend):
     assert pane["cwd"] == str(wave.parent / "repo") and pane["session"] == "wave-wave"
     with pytest.raises(WavedevError):
         chats.start_guides(wave, ["01"], by="manager")
-    native(wave, cid, "chat.started", {"session": "other", "transcript_path": "/private/log"})
+    native(wave, cid, "chat.started", {"session": record["session"], "transcript_path": "/private/log"})
+    native(wave, cid, "chat.started", {"session": "other", "transcript_path": "/nested/log"})
     assert chats.read(wave, cid)["session"] == record["session"]
     assert store.read_json(wave / ".wavedev/local/handles.json")[cid]["transcript_path"] == "/private/log"
     assert "/private/log" not in (wave / ".wavedev/events.jsonl").read_text()
@@ -120,3 +121,9 @@ def test_prompt_layering_includes_and_commit_rules(wave):
     (local / "impl.md").write_text("wave")
     assert prompts.render(wave, "impl", cfg, {}, variables).startswith("wave")
     assert prompts.render(wave, "impl", cfg, {"prompt": "@personal"}, variables).startswith("include 03")
+
+
+def test_read_refuses_record_with_wrong_identity(wave):
+    store.write_json(wave / ".wavedev/chats/planner.json", {"id": "../outside"})
+    with pytest.raises(WavedevError):
+        chats.read(wave, "planner")

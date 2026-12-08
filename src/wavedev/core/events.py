@@ -42,10 +42,20 @@ def _apply(wave, name, gid, chat, data, ts, impl_entry=None):
     if record:
         if name == "chat.started":
             record["session"] = record["session"] or data.get("session")
-            if data.get("transcript_path"):
+            if data.get("transcript_path") and record["session"] == data.get("session"):
                 set_handle(wave, chat, transcript_path=data["transcript_path"])
+        elif name == "chat.session_switched" and data["previous_session"] == record["session"]:
+            record["session"] = data["session"]
+            set_handle(wave, chat, transcript_path=data.get("transcript_path"))
         elif name == "chat.ended":
             record.update(status="exited", ended=ts)
+            from . import chats
+
+            try:
+                chats.export_transcript(wave, record)
+            except Exception as exc:
+                local_error(wave, f"transcript {chat}: {exc}")
+            set_handle(wave, chat, handle=None)
         elif name in ("chat.prompt", "chat.idle"):
             record.update(status="idle" if name == "chat.idle" else "working", question=None)
         elif name == "chat.waiting":
@@ -130,10 +140,10 @@ def _notify(wave, event):
         record = store.read_json(store.wavedev_dir(wave) / "wave.json")
         frontend = chats.load_adapter("frontend", cfg["frontend"], cfg, wave)
         text = f"[wavedev] {event['name']} {event['guide'] or ''}".rstrip()
-        if cfg["notify"]["manager"] and record["manager"]:
+        if "type" in frontend.CAPS and cfg["notify"]["manager"] and record["manager"]:
             try:
                 handle = chats.handle(wave, record["manager"])
-                if handle and frontend.alive(handle) and chats.read(wave, record["manager"])["status"] != "waiting":
+                if handle and not handle.startswith("pid:") and frontend.alive(handle) and chats.read(wave, record["manager"])["status"] != "waiting":
                     frontend.type_text(handle, text)
             except Exception as exc:
                 local_error(wave, f"manager notice: {exc}")

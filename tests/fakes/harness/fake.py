@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from wavedev.core.chats import Launch
 
 NAME = "fake"
@@ -14,3 +16,11 @@ def translate(native, payload, chat):
 
 def dismiss_keys():
     return ["Escape"]
+
+
+def own_session(env):
+    return env.get("FAKE_SESSION")
+
+
+def transcript(chat, transcript_path):
+    return Path(transcript_path) if transcript_path else None

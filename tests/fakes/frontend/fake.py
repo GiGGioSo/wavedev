@@ -57,3 +57,7 @@ def close(handle):
 def status(session, text):
     with state() as data:
         data["status"].append(text)
+
+
+def own_handle(env, pid):
+    return env.get("FAKE_PANE")

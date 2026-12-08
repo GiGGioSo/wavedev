@@ -1,0 +1,153 @@
+import json
+import os
+import re
+import shlex
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from wavedev.core import WavedevError
+from wavedev.core.chats import Chat, Launch
+
+NAME = "codex"
+CAPS = {"question_forms", "mcp"}
+_MATCHERS = {"SessionStart": None, "UserPromptSubmit": None, "Stop": None, "Interrupt": None, "PermissionRequest": None,
+             "PreToolUse": "^request_user_input$", "PostToolUse": "^(request_user_input|apply_patch)$"}
+
+
+def _home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def _contents(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _replace_hooks(path, original, document):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
+        staged = Path(tmp.name)
+        try:
+            json.dump(document, tmp, indent=2)
+            tmp.write("\n")
+            tmp.flush()
+            if _contents(path) != original:
+                raise WavedevError(f"{path} changed during setup; retry with the updated hooks")
+            staged.replace(path)
+        finally:
+            staged.unlink(missing_ok=True)
+
+
+def setup() -> str:
+    path = (_home() / "hooks.json").resolve()
+    original = _contents(path)
+    try:
+        document = json.loads(original) if original is not None else {}
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise WavedevError(f"{path}: {exc}") from exc
+    if not isinstance(document, dict) or not isinstance(hooks := document.setdefault("hooks", {}), dict):
+        raise WavedevError(f"{path}: expected an object containing hooks")
+    changed = False
+    for native, matcher in _MATCHERS.items():
+        entries = hooks.setdefault(native, [])
+        if not isinstance(entries, list):
+            raise WavedevError(f"{path}: expected a list of {native} hook entries")
+        command = shlex.join([sys.executable, "-I", "-m", "wavedev", "hook", NAME, native])
+        entry = {"hooks": [{"type": "command", "command": '[ -z "$WAVEDEV_CHAT" ] || exec ' + command}]}
+        if matcher:
+            entry["matcher"] = matcher
+        merged = []
+        for group in entries:
+            handlers = group["hooks"]
+            foreign = [h for h in handlers if not (
+                h.get("type") == "command" and h["command"].endswith(f" -m wavedev hook codex {native}")
+            )]
+            if foreign == handlers:
+                merged.append(group)
+            elif foreign:
+                merged.append(group | {"hooks": foreign})
+        merged.append(entry)
+        if merged != entries:
+            hooks[native] = merged
+            changed = True
+    if changed:
+        _replace_hooks(path, original, document)
+    return f"Review and trust the wavedev commands from {path} in Codex /hooks."
+
+
+def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
+    argv = [NAME]
+    if mode == "resume" and chat.session:
+        argv += ["resume", chat.session]
+    elif mode != "start":
+        raise ValueError(f"unsupported Codex launch mode or missing session: {mode}")
+    model, _, effort = chat.model.partition(":")
+    # Hooks must inherit this chat's environment, not that of a shared server.
+    argv += ["--no-daemon", "-m", model]
+    overrides = {"mcp_servers.wavedev.command": chat.mcp_argv[0], "mcp_servers.wavedev.args": chat.mcp_argv[1:]}
+    if effort:
+        overrides["model_reasoning_effort"] = effort
+    if chat.settings.get("question_forms") is False:
+        overrides["tools.experimental_request_user_input.enabled"] = False
+    for key, value in overrides.items():
+        argv += ["-c", f"{key}={json.dumps(value, ensure_ascii=False)}"]
+    for directory in chat.add_dirs:
+        argv += ["--add-dir", directory]
+    if prompt is not None:
+        argv += ["--", prompt]
+    return Launch(argv)
+
+
+def translate(native: str, payload: dict, chat: Chat) -> list[dict]:
+    if chat.session and payload.get("session_id") != chat.session:
+        return []
+    data = {}
+    tool_input = payload.get("tool_input", {})
+    match native, payload.get("tool_name"):
+        case "SessionStart", _:
+            name = "chat.started"
+            data = {"session": payload["session_id"], "transcript_path": payload.get("transcript_path")}
+        case ("UserPromptSubmit", _) | ("PostToolUse", "request_user_input"):
+            name = "chat.prompt"
+        case ("Stop" | "Interrupt"), _:
+            name = "chat.idle"
+            if message := payload.get("last_assistant_message"):
+                data = {"last_message": message}
+        case "PermissionRequest", tool:
+            name = "chat.waiting"
+            data = {"kind": "permission", "question": tool_input.get("description") or tool_input.get("command") or tool}
+        case "PreToolUse", "request_user_input":
+            name = "chat.waiting"
+            items = [{"q": item["question"], "options": [o["label"] for o in item.get("options") or []]}
+                     for item in tool_input["questions"]]
+            data = {"kind": "form", "question": {"items": items}}
+        case "PostToolUse", "apply_patch":
+            paths = re.findall(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$", tool_input["command"], re.M)
+            if not paths:
+                return []
+            name, data = "file.edited", {"paths": paths}
+        case _:
+            return []
+    return [{"name": name, "data": data}]
+
+
+def dismiss_keys() -> list[str]:
+    return ["Escape"]
+
+
+def own_session(env: Mapping) -> str | None:
+    return env.get("CODEX_THREAD_ID") or None
+
+
+def transcript(chat: Chat, transcript_path: str | None) -> Path | None:
+    if transcript_path and (path := Path(transcript_path)).is_file():
+        return path
+    if chat.session:
+        suffix = f"-{chat.session}.jsonl"
+        return next((p for p in (_home() / "sessions").rglob("rollout-*.jsonl")
+                     if p.name.endswith(suffix) and p.is_file()), None)
+    return None
