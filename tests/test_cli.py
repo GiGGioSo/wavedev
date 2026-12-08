@@ -136,3 +136,19 @@ def test_status_catches_drift_and_why_resolves_it(wave, capsys):
     run("why", drift["id"], "Prevent", "races")
     assert json.loads(run("changes"))[-1] == drift | {"why": "Prevent races"}
     assert f"reason missing: {drift['id']}" not in run("status")
+
+
+def test_trigger_cli_preserves_child_arguments_and_refuses_chat_approval(wave, monkeypatch, capsys):
+    (wave / "01_task.md").touch()
+    prefix = ["--wave", str(wave)]
+    assert cli.main([*prefix, "when", "01", "done", "--", "review", "01", "--route", "each"]) == 0
+    trigger = json.loads(capsys.readouterr().out)
+    assert trigger["run"] == ["review", "01", "--route", "each"]
+    assert cli.main([*prefix, "triggers"]) == 0
+    assert json.loads(capsys.readouterr().out) == [trigger]
+    monkeypatch.setenv("WAVEDEV_CHAT", "")
+    assert cli.main([*prefix, "triggers", "approve", str(trigger["id"])]) == 1
+    assert cli.main([*prefix, "cancel_trigger", str(trigger["id"])]) == 0
+    capsys.readouterr()
+    assert cli.main([*prefix, "triggers"]) == 0
+    assert json.loads(capsys.readouterr().out) == []

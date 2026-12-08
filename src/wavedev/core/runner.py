@@ -1,0 +1,54 @@
+"""Run handler and trigger commands outside the emitting process and wave lock."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryFile
+
+from . import git, store
+
+
+def spawn(wave: Path, event: dict, *, run: list[str] | None = None, sh: str | None = None,
+          trigger: int | None = None, caller: str | None = None):
+    if (run is None) == (sh is None):
+        raise ValueError("runner needs exactly one of run or sh")
+    repo = git.repo(wave)
+    env = os.environ | {"WAVEDEV_WAVE": str(wave.resolve()), "WAVEDEV_REPO": str(repo),
+                        "WAVEDEV_EVENT": event["name"], "WAVEDEV_GUIDE": event["guide"] or ""}
+    env.pop("WAVEDEV_CHAT", None)
+    chat = caller if run is not None else event["chat"]
+    if chat is not None:
+        env["WAVEDEV_CHAT"] = chat
+    argv = ([sys.executable, "-P", "-m", "wavedev", "--wave", env["WAVEDEV_WAVE"], *run]
+            if run is not None else ["/bin/sh", "-c", sh or ""])
+    log = store.wavedev_dir(wave) / "local" / ("handlers.log" if trigger is None else "triggers.log")
+    if trigger is not None:
+        argv = [sys.executable, "-P", "-m", "wavedev.core.runner", str(trigger), *argv]
+    with TemporaryFile() as stdin, log.open("ab") as output:
+        stdin.write((json.dumps(event) + "\n").encode("utf-8"))
+        stdin.seek(0)
+        subprocess.Popen(argv, cwd=repo, env=env, stdin=stdin, stdout=output, stderr=output,
+                         start_new_session=True)
+
+
+def _wait():
+    from . import events
+
+    trigger = int(sys.argv[1])
+    try:
+        code = subprocess.run(sys.argv[2:], check=False).returncode
+        if not code:
+            return
+        detail = {"returncode": code}
+    except (OSError, ValueError) as exc:
+        detail = {"error": str(exc)}
+    print(f"trigger {trigger} failed: {detail}", file=sys.stderr)
+    events.emit(Path(os.environ["WAVEDEV_WAVE"]), "trigger.failed",
+                os.environ.get("WAVEDEV_GUIDE") or None, os.environ.get("WAVEDEV_CHAT"),
+                {"id": trigger} | detail)
+
+
+if __name__ == "__main__":
+    _wait()

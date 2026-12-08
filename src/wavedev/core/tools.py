@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from . import WavedevError, chats, events, git, guides, history, store
+from . import WavedevError, chats, events, git, guides, history, reviews, store, triggers
 from . import wave as waves
 
 
@@ -14,8 +14,8 @@ _TOOLS = {
     "peek": ("Read the last lines of a chat screen.", {"target": _STRING}, {"lines": _COUNT}),
     "events": ("Read recent events, or page forward after a sequence number.", {}, {"since": _COUNT, "limit": _COUNT}),
     "question": ("Read the current question or screen for a chat.", {"target": _STRING}, {}),
-    "send": ("Send text or a guide update to a chat or guide.", {"target": _STRING},
-             {"text": _STRING, "guide_update": {"type": "boolean"}}),
+    "send": ("Send text, review findings, or a guide update to a chat or guide.", {"target": _STRING},
+             {"text": _STRING, "findings": _STRING, "guide_update": {"type": "boolean"}}),
     "record_change": ("Record an amend, add, split, merge, drop or index change.",
                       {"kind": _STRING, "guides": _STRINGS, "why": _STRING},
                       {"question": _STRING, "split_from": _STRING, "merged_into": _STRING}),
@@ -23,6 +23,11 @@ _TOOLS = {
     "changes": ("List recorded changes, optionally for one guide.", {}, {"guide": _STRING}),
     "start": ("Start workers for the specified guides.", {"guides": _STRINGS}, {}),
     "impl": ("Approve a guide's plan and enter implementation.", {"guide": _STRING}, {}),
+    "review": ("Review completed guides.", {"guides": _STRINGS}, {"route": _STRING}),
+    "when": ("Run a command once a guide condition matches.",
+             {"guides": _STRINGS, "event": _STRING}, {"run": _STRINGS, "sh": _STRING}),
+    "triggers": ("List active and pending triggers.", {}, {}),
+    "cancel_trigger": ("Cancel an active or pending trigger.", {"id": _COUNT}, {}),
     "prune": ("Close selected chats, or idle and done workers when omitted.", {}, {"chats": _STRINGS}),
     "reopen": ("Resume a closed chat.", {"target": _STRING}, {}),
     "commit_propose": ("List dirty edited paths and shared candidates.", {"guide": _STRING}, {}),
@@ -31,14 +36,17 @@ _TOOLS = {
     "commits": ("List or adjust a guide's claims.", {"guide": _STRING}, {"add": _STRINGS, "remove": _STRINGS}),
     "report": ("Write this guide's report with Summary and Checks sections.", {"text": _STRING}, {}),
     "done": ("Check this guide's report and work, then mark it done.", {}, {}),
+    "findings": ("Finalize this review with per-guide findings and an unrelated section.", {"text": _STRING}, {}),
 }
 
 
 def for_role(role: str) -> list[str]:
     if role in ("planner", "manager"):
-        return [name for name in _TOOLS if name not in ("report", "done")]
+        return [name for name in _TOOLS if name not in ("report", "done", "findings")]
     if role in ("plan", "impl"):
         return ["report", "done"]
+    if role == "review":
+        return ["findings"]
     raise WavedevError(f"unknown role: {role}")
 
 
@@ -108,9 +116,7 @@ def _commit_tool(wave, name, args, caller):
                 raise WavedevError("cannot add and remove the same commit")
         new = git.update_claims(wave, state, others, add, remove)
         if new:
-            event = events._record(wave, "commit.claimed", gid, caller, {"commits": new})
-    if new:
-        events._notify(wave, event)
+            events._record(wave, "commit.claimed", gid, caller, {"commits": new})
     return state["commits"]
 
 
@@ -139,6 +145,10 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
         case "question":
             return json.dumps(chats.question(wave, args["target"]))
         case "send":
+            if "findings" in args:
+                if "text" in args or args.get("guide_update"):
+                    raise WavedevError("send requires exactly one of text, findings or guide_update=true")
+                return reviews.send(wave, args["target"], args["findings"], caller)
             return chats.send(wave, args["target"], args.get("text"), caller, guide_update=args.get("guide_update", False))
         case "record_change":
             question = None
@@ -159,6 +169,20 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
         case "impl":
             chats.impl(wave, args["guide"], caller)
             return args["guide"]
+        case "review":
+            cid = reviews.start(wave, args["guides"], args.get("route", "none"), caller)
+            return chats.launch_hint(wave, cid)
+        case "when":
+            return json.dumps(triggers.add(wave, args["guides"], args["event"],
+                                           args.get("run"), args.get("sh"), caller))
+        case "triggers":
+            return json.dumps(triggers.list_triggers(wave))
+        case "cancel_trigger":
+            return json.dumps(triggers.cancel(wave, args["id"]))
+        case "findings":
+            if chat is None:
+                raise WavedevError("findings needs a review chat")
+            return json.dumps(reviews.finish(wave, chat["id"], args["text"]))
         case "prune":
             return "\n".join(chats.prune(wave, args.get("chats"), caller))
         case "reopen":

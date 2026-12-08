@@ -189,6 +189,7 @@ commit:
 
 - `review` refuses guides that are dropped or not yet `done` (so `versions` always captures each guide's `seen.done` SHA).
 - With `--route each`, when `findings()` finishes the review, each non-empty `## <id>` section is sent to that guide's worker (re-entering `impl` and resuming its chat if closed); `## unrelated` is left for the user or manager.
+- Use `wavedev send <guide> --findings R<n>` to send a saved guide section manually.
 
 ## 5. Config
 
@@ -259,6 +260,8 @@ opus = ["anthropic"]
 gpt = ["openai", "openai-codex"]
 ```
 
+Handlers run in the wave's project repo outside the harness sandbox. Enable them only in trusted wave, directory, user, or environment configuration. They receive the event on stdin and `WAVEDEV_WAVE`, `WAVEDEV_REPO`, `WAVEDEV_EVENT`, `WAVEDEV_GUIDE`, and, for chat events, `WAVEDEV_CHAT` in the environment. The optional `{guide}` substitution is a two-digit guide ID or empty. Output goes to `.wavedev/local/handlers.log`.
+
 ## 6. Lifecycle
 
 ```mermaid
@@ -318,7 +321,7 @@ If the check fails, the tool returns the reasons to the agent and nothing change
 | `change.recorded` | core | change id, kind |
 | `message.sent`, `findings.sent`, `guide_update.sent` | core | |
 | `review.started`, `review.done` | core | counts per section |
-| `commit.claimed`, `trigger.fired`, `trigger.failed` | core | |
+| `commit.claimed`, `trigger.pending`, `trigger.fired`, `trigger.failed` | core | |
 | `<harness>.<Native>` | adapter, optional | raw payload |
 
 `emit()` does the following, in order and under the wave lock:
@@ -474,7 +477,7 @@ Notes:
 | Workers | `start 01 03` → a `plan` chat per guide (or `impl` when the profile sets `plan = false`). The user talks to it directly. |
 | Worker question → planner | User: "help with 03" → the planner calls `question("03")`, explains, drafts. User approves → planner calls `send("03-a", answer)`. A decision becomes `record_change(amend, …, question=…)`. |
 | Guide change | Planner edits + `record_change` → 03 is marked behind. The user (or the planner, on request) runs `send --guide-update`. |
-| Sequences | User tells the manager → `when(["01","02"], "done", "review 01 02 --route each")`. |
+| Sequences | `wavedev when 01 02 done -- review 01 02 --route each`; list with `wavedev triggers`, cancel with `wavedev cancel_trigger <id>`. |
 | Close/export | `prune`, or the chat exits → `chat.ended` → transcript copied to `transcripts/`. |
 
 ## 14. Shipped prompts

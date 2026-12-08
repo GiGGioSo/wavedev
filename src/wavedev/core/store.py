@@ -2,10 +2,13 @@ import fcntl
 import json
 import os
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from . import WavedevError
+
+_after_unlock = ContextVar("after_unlock", default=None)
 
 
 def wavedev_dir(wave: Path) -> Path:
@@ -16,9 +19,25 @@ def wavedev_dir(wave: Path) -> Path:
 def lock(wave: Path):
     path = wavedev_dir(wave) / "local/wave.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
-        yield
+    callbacks = []
+    try:
+        with path.open("a") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            token = _after_unlock.set(callbacks)
+            try:
+                yield
+            finally:
+                _after_unlock.reset(token)
+    finally:
+        for callback in callbacks:
+            callback()
+
+
+def after_unlock(callback):
+    callbacks = _after_unlock.get()
+    if callbacks is None:
+        raise RuntimeError("after_unlock requires the wave lock")
+    callbacks.append(callback)
 
 
 def read_json(path: Path, default=None):

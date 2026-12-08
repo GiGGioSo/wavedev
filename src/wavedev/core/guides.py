@@ -62,7 +62,6 @@ def write_report(wave: Path, gid: str, text: str) -> None:
 
 def check_done(wave: Path, gid: str, *, finish_by: str | None = None) -> list[str]:
     """Without a caller, check only; otherwise check and finish under the same lock."""
-    notices = []
     with store.lock(wave):
         guide = lookup(wave, gid)
         gid = guide.id
@@ -96,7 +95,7 @@ def check_done(wave: Path, gid: str, *, finish_by: str | None = None) -> list[st
 
         if new:
             git.update_claims(wave, state, (), new, ())
-            notices.append(events._record(wave, "commit.claimed", gid, finish_by, {"commits": new}))
+            events._record(wave, "commit.claimed", gid, finish_by, {"commits": new})
         if not cfg["commit"]["instruct"] or state["patch"]:
             path = store.wavedev_dir(wave) / "patches" / f"{gid}.patch"
             if patch:
@@ -106,7 +105,5 @@ def check_done(wave: Path, gid: str, *, finish_by: str | None = None) -> list[st
                 path.unlink(missing_ok=True)
             state["patch"] = str(path.relative_to(wave)) if patch else None
             save_state(wave, state)
-        notices.append(events._record(wave, "guide.done", gid, finish_by, {"head": head}))
-    for event in notices:
-        events._notify(wave, event)
+        events._record(wave, "guide.done", gid, finish_by, {"head": head})
     return []

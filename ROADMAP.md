@@ -13,7 +13,7 @@ Delivery roadmap for v2.0, derived from `DESIGN.md` §16. Each milestone ends wi
 | M3 | Version store & change audit | M1 | Done (2026-12-03) |
 | M4 | Project git, commits & isolation | M2 | Done (2026-12-04) |
 | M5 | Remaining adapters, `up` & transcripts | M2 | Done (2026-12-08) |
-| M6 | Reviews, triggers & outbound handlers | M2, M3, M4 | Not started |
+| M6 | Reviews, triggers & outbound handlers | M2, M3, M4 | Done (2026-12-08) |
 
 ---
 
@@ -59,8 +59,6 @@ Delivery roadmap for v2.0, derived from `DESIGN.md` §16. Each milestone ends wi
 - `review` builds `R<n>.diff` from done guides' commits/patches, gives the reviewer each guide's `seen.done` version, validates `findings` sections, and routes sections on `--route each`.
 - `when` / `triggers` / `cancel_trigger` / `triggers approve` work end-to-end: triggers remove under lock before detached spawn, cancel if all guides drop, and `triggers approve` refuses when `WAVEDEV_CHAT` is set.
 - Outbound `[[on]]` handlers run detached with event JSON on stdin and log to `local/handlers.log`.
-
-**Carry-over from M3:** `history.py` records `change.recorded`/`guide.behind` via `events._record` only, never `events._notify`; route them through the notify/handler path so `[[on]]` and `notify.events` see them.
 
 ---
 

@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from . import WavedevError, config, store
@@ -69,7 +70,7 @@ def _apply(wave, name, gid, chat, data, ts, impl_entry=None):
         if record is not None:
             store.write_json(path, record)
     if not gid or name not in ("guide.started", "plan.approved", "guide.done", "file.edited",
-                               "message.sent", "guide_update.sent"):
+                               "message.sent", "findings.sent", "guide_update.sent"):
         return
     if not (len(gid) == 2 and gid.isdigit()):
         raise ValueError(f"invalid guide ID: {gid}")
@@ -106,7 +107,7 @@ def _apply(wave, name, gid, chat, data, ts, impl_entry=None):
         state["seen"]["last_sent"] = data["version"]
         if state["phase"] == "done":
             state["phase"] = "impl"
-    elif name == "message.sent" and state["phase"] == "done":
+    elif name in ("message.sent", "findings.sent") and state["phase"] == "done":
         state["phase"] = "impl"
     else:
         return
@@ -117,6 +118,8 @@ def _apply(wave, name, gid, chat, data, ts, impl_entry=None):
 
 def _record(wave, name, guide, chat, data, *, impl_entry=None):
     """Append and apply together; caller holds the wave lock."""
+    from . import triggers
+
     path = store.wavedev_dir(wave) / "events.jsonl"
     previous = store.last_jsonl(path)
     data = {} if data is None else data
@@ -127,19 +130,51 @@ def _record(wave, name, guide, chat, data, *, impl_entry=None):
              "guide": guide, "chat": chat, "data": shared}
     store.append_jsonl(path, event)
     _apply(wave, name, guide, chat, data, event["ts"], impl_entry)
+    matching = triggers.collect(wave, event)
+    store.after_unlock(lambda: _dispatch(wave, event, matching))
     return event
 
 
-def _notify(wave, event):
+def _dispatch(wave, event, matching):
+    from . import runner, triggers
+
+    for trigger in matching:
+        try:
+            triggers.dispatch(wave, trigger, event)
+        except Exception as exc:
+            local_error(wave, f"trigger dispatch: {exc}")
     try:
         cfg = config.resolve(wave)
-        if event["name"] not in cfg["notify"]["events"]:
+        for handler in cfg.get("on", ()):
+            try:
+                if fnmatchcase(event["name"], handler["event"]):
+                    gid = event["guide"] or ""
+                    # Do not interpolate arbitrary event data into shell code.
+                    gid = gid if len(gid) == 2 and gid.isascii() and gid.isdecimal() else ""
+                    runner.spawn(wave, event, sh=handler["run"].replace("{guide}", gid))
+            except Exception as exc:
+                local_error(wave, f"handler: {exc}")
+        _notify(wave, event, cfg)
+    except Exception as exc:
+        local_error(wave, f"event dispatch: {exc}")
+
+
+def _notify(wave, event, cfg):
+    try:
+        pending = event["name"] == "trigger.pending"
+        if not pending and not any(fnmatchcase(event["name"], pattern) for pattern in cfg["notify"]["events"]):
             return
         from . import chats
 
         record = store.read_json(store.wavedev_dir(wave) / "wave.json")
         frontend = chats.load_adapter("frontend", cfg["frontend"], cfg, wave)
-        text = f"[wavedev] {event['name']} {event['guide'] or ''}".rstrip()
+        detail = event["guide"]
+        if pending:
+            data = event["data"]
+            detail = f"{ascii(data['sh'])}; {data['approve']}"
+        elif "id" in event["data"] and event["name"] in ("trigger.fired", "trigger.failed"):
+            detail = str(event["data"]["id"])
+        text = f"[wavedev] {event['name']} {detail or ''}".rstrip()
         if "type" in frontend.CAPS and cfg["notify"]["manager"] and record["manager"]:
             try:
                 handle = chats.handle(wave, record["manager"])
@@ -156,6 +191,4 @@ def _notify(wave, event):
 def emit(wave: Path, name: str, guide: str | None = None, chat: str | None = None,
          data: dict | None = None) -> dict:
     with store.lock(wave):
-        event = _record(wave, name, guide, chat, data)
-    _notify(wave, event)
-    return event
+        return _record(wave, name, guide, chat, data)

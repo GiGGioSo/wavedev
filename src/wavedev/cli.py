@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-from .core import WavedevError, chats, config, git, mcp, store, tools, wave
+from .core import WavedevError, chats, config, git, mcp, store, tools, triggers, wave
 
 
 def _prepare_wave(path, repo, profile=None, session=None):
@@ -54,6 +54,7 @@ def _tool(args):
 
 
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--wave", metavar="PATH", default=argparse.SUPPRESS)
     parser = argparse.ArgumentParser(prog="wavedev", parents=[common])
@@ -79,10 +80,22 @@ def main(argv=None) -> int:
     mode = tool.add_mutually_exclusive_group(required=True)
     mode.add_argument("--list", action="store_true")
     mode.add_argument("--json", action="store_true")
+    review = command("review", "review completed guides")
+    review.add_argument("guides", nargs="+")
+    review.add_argument("--route", choices=("none", "each"), default="none")
+    command("findings", "submit the current review's findings from stdin")
+    when = command("when", "register a one-shot trigger")
+    when.add_argument("condition", nargs="+", metavar="GUIDE ... EVENT")
+    when.add_argument("--sh", default=argparse.SUPPRESS)
+    trigger_list = command("triggers", "list or approve triggers")
+    approve = trigger_list.add_subparsers(dest="action").add_parser("approve", parents=[common])
+    approve.add_argument("id", type=int)
+    command("cancel_trigger", "cancel a trigger").add_argument("id", type=int)
     command("manager", "start the wave's manager")
     command("start", "start worker chats").add_argument("guides", nargs="+")
     command("impl", "approve a guide's plan").add_argument("guide")
     send = command("send", "send a message to a chat")
+    send.add_argument("--findings", metavar="REVIEW", default=argparse.SUPPRESS)
     send.add_argument("target")
     send.add_argument("text", nargs="*", default=argparse.SUPPRESS)
     send.add_argument("--guide-update", action="store_true")
@@ -153,12 +166,29 @@ def main(argv=None) -> int:
                 _open(path, args.target)
             elif name == "worktree":
                 print(git.remove_worktree(path, args.id, args.delete_branch))
+            elif name == "triggers" and params.pop("action") == "approve":
+                print(json.dumps(triggers.approve(path, args.id)))
+            elif name == "findings":
+                print(tools.call(path, name, {"text": sys.stdin.read()}, os.environ.get("WAVEDEV_CHAT")))
             else:
+                caller = None
                 if name in ("send", "why") and "text" in params:
                     params["text"] = " ".join(params["text"])
                 if name == "prune" and not params["chats"]:
                     del params["chats"]
-                print(tools.call(path, name, params, caller=None))
+                if name == "when":
+                    condition = params.pop("condition")
+                    if "--" in argv:
+                        run = argv[argv.index("--") + 1:]
+                        if not run:
+                            raise WavedevError("expected a wavedev command after --")
+                        del condition[-len(run):]
+                        params["run"] = run
+                    if len(condition) < 2:
+                        raise WavedevError("when requires at least one guide and an event")
+                    params["guides"], params["event"] = condition[:-1], condition[-1]
+                    caller = os.environ.get("WAVEDEV_CHAT") or None
+                print(tools.call(path, name, params, caller=caller))
     except (WavedevError, OSError, ValueError) as exc:
         print(f"wavedev: {exc}", file=sys.stderr)
         return 1
