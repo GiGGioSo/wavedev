@@ -118,7 +118,8 @@ def update_claims(wave, state, others, add, remove):
 
 def _branch(wave, gid):
     wave_id = store.read_json(store.wavedev_dir(wave) / "wave.json")["id"]
-    return f"wavedev/{wave_id}" + (f"/{gid}" if gid else "")
+    # Guide IDs are two digits, so `wave` never collides with a guide branch.
+    return f"wavedev/{wave_id}/{gid or 'wave'}"
 
 
 def _check_worktree(root, path, branch):

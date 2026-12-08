@@ -116,7 +116,7 @@ An orchestrator that works with any harness, is easy to extend, and adapts to ea
 - Isolation is `none` (the default), `wave` (one worktree per wave), or `guide` (one worktree and branch per guide).
 - Isolation is configurable per wave and per guide. The user and the manager can change it through wavedev until the guide starts implementing. After that it is fixed.
 - wavedev must not assume that guides can run in parallel (some projects allow only one live environment at a time) or that they must run in sequence.
-- Under `wave` and `guide` isolation, wavedev creates worktrees and branches (`wavedev/<wave>` for `wave`, `wavedev/<wave>/<id>` for `guide`) and removes them only when explicitly asked (`wavedev worktree remove`), never automatically.
+- Under `wave` and `guide` isolation, wavedev creates worktrees and branches (`wavedev/<wave>/wave` for `wave`, `wavedev/<wave>/<id>` for `guide`; git cannot hold a `wavedev/<wave>` branch next to `wavedev/<wave>/<id>`, so both modes can mix in one wave) and removes them only when explicitly asked (`wavedev worktree remove`), never automatically.
   - Default location: `<repo>/.wavedev-worktrees/<wave>/<id>` (or `…/<wave>/wave` for `wave` isolation; configurable), hidden from git via the repo's `.git/info/exclude`.
   - Merging back is up to the user or the manager, with plain git.
 - The base commit is taken when implementation starts: at plan approval, or at start when there is no plan step. This is the same moment isolation becomes fixed.

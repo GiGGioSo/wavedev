@@ -35,7 +35,7 @@ def test_wave_worktree_reuse_and_explicit_removal(wave, capsys):
         guide(wave, gid, "plan: false\nisolation: wave")
     cid, other = chats.start_guides(wave, ["1", "2"], by=None)
     cwd = Path(chats.read(wave, cid)["cwd"])
-    branch = "wavedev/wave"
+    branch = "wavedev/wave/wave"
     assert str(cwd) == chats.read(wave, other)["cwd"] and cwd.name == "wave"
     assert git.run(cwd, "branch", "--show-current").stdout.strip() == branch
     (cwd / "dirty").touch()
@@ -119,7 +119,7 @@ def test_failed_worktree_creation_does_not_approve_plan(wave):
     assert "plan.approved" not in [event["name"] for event in store.read_jsonl(wave / ".wavedev/events.jsonl")]
 
 
-def test_worktree_after_removal_reuses_kept_branch_and_skips_deleted_dependency(wave):
+def test_worktrees_mix_isolation_and_survive_removal(wave):
     guide(wave, "01", "plan: false\nisolation: guide")
     guide(wave, "02", 'plan: false\nisolation: guide\ndepends_on: ["01"]')
     guide(wave, "03", "plan: false\nisolation: wave")
@@ -128,10 +128,10 @@ def test_worktree_after_removal_reuses_kept_branch_and_skips_deleted_dependency(
     git.remove_worktree(wave, "01", delete_branch=True)
     chats.start_guides(wave, ["2"], by=None)
     assert guides.load_state(wave, "02")["base"] == git.head(git.repo(wave))
-    git.remove_worktree(wave, "02", delete_branch=True)  # wavedev/wave/* would block wavedev/wave
-    chats.start_guides(wave, ["3"], by=None)
+    chats.start_guides(wave, ["3"], by=None)  # guide 02's branch still exists: isolation modes mix
     tree = git.repo(wave) / ".wavedev-worktrees/wave/wave"
     git.run(tree, "commit", "--allow-empty", "-m", "wave work")
     git.remove_worktree(wave, None, delete_branch=False)
     chats.start_guides(wave, ["4"], by=None)
     assert guides.load_state(wave, "04")["base"] == git.head(tree) != git.head(git.repo(wave))
+    assert guides.load_state(wave, "04")["branch"] == "wavedev/wave/wave"

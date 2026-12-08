@@ -42,7 +42,7 @@ Delivery roadmap for v2.0, derived from `DESIGN.md` §16. Each milestone ends wi
 **Scope:** `DESIGN.md` §§6, 12 (`git.py`, `commit_propose`, `commit`, `commits`, `worktree remove`).
 **Exit criteria:**
 - `base` and `isolation` lock on `impl` entry; `plan` → `impl` respawns/resumes into the new worktree when `isolation != "none"` or `roles.plan != roles.impl`.
-- `wave` and `guide` worktrees/branches (`wavedev/<wave>[/<id>]`) are created with `.git/info/exclude` wiring and removed only via `wavedev worktree remove`.
+- `wave` and `guide` worktrees/branches (`wavedev/<wave>/wave`, `wavedev/<wave>/<id>`) are created with `.git/info/exclude` wiring and removed only via `wavedev worktree remove`.
 - `done` claims `base..HEAD` commits (with symmetric `shared_with` via `wavedev commits`) or writes `patches/NN.patch` when `commit.instruct = false`; `commit_propose` groups `file.edited` paths and flags shared files.
 
 ## M5 — Remaining adapters, `up` & transcripts

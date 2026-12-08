@@ -454,7 +454,7 @@ Notes:
 
 - **Base:** `HEAD` of the guide's working tree when implementation starts.
 - **Worktrees:**
-  - `wave` isolation: one worktree at `<worktrees_dir>/wave` on branch `wavedev/<wave>`.
+  - `wave` isolation: one worktree at `<worktrees_dir>/wave` on branch `wavedev/<wave>/wave` (not `wavedev/<wave>`: git cannot hold that ref next to `wavedev/<wave>/<id>`, so wave and guide isolation can mix in one wave).
   - `guide` isolation: `git worktree add <worktrees_dir>/<id> -b wavedev/<wave>/<id> <start>`, where `<start>` is the branch of the first `depends_on` guide if it has one, otherwise `HEAD`.
   - The worktrees dir is added to `.git/info/exclude`.
 - **Removal:** only by `wavedev worktree remove [<id>]` (omit `<id>` for `wave` isolation), never automatically. Branches are kept for merging unless `--delete-branch` is passed. Merging back is plain git.
