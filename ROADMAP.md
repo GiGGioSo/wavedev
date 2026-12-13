@@ -32,7 +32,7 @@ Completed and verified (166 passing tests across real `tmp_path`/git/`fcntl.floc
 - **M3:** Separate `history.git` version store, drift detection + `events.jsonl` attribution, `record_change`/`why`/`changes`, `send --guide-update`.
 - **M4:** Project git base/isolation locking, `wave`/`guide` worktrees & branches (`wavedev/<wave>/wave`, `wavedev/<wave>/<id>`), commit claiming, patches, `commit_propose`/`commit`/`commits`.
 - **M5:** `codex` (`setup codex`), `omp` (`data/omp/wavedev.ts`), `tern`, `none` (`open`), `up` session adoption, transcript export, live `[verify]` checks.
-- **M6:** `review` (`R<n>.diff`, `seen.done` snapshots, `findings` validation, `--route each`), one-shot triggers (`when`/`triggers`/`cancel_trigger`/`approve` with `WAVEDEV_CHAT` gate), detached `[[on]]` outbound handlers.
+- **M6:** `review` (`R<n>.diff`, `seen.done` snapshots, `findings` validation, `--route each`), one-shot triggers (`when`/`triggers`/`cancel_trigger`; `sh` triggers are human-CLI only), detached `[[on]]` outbound handlers.
 
 ---
 
@@ -50,7 +50,7 @@ Completed and verified (166 passing tests across real `tmp_path`/git/`fcntl.floc
 ### M8 — Ephemeral `ask` queries
 **Scope:** `DESIGN.md` §§1, 8, 10, 14 (`claude.py`, `codex.py`, `omp.py`, `chats.py`, `tools.py`, `cli.py`, `data/prompts/ask.md`).
 **Exit criteria:**
-- `mode="ask"` runs read-only, non-mutating forked queries on `claude` (`-p --resume --fork-session`), `codex` (`exec fork --ephemeral`), and `omp` (`-p --fork`), leaving the target chat's live context untouched.
+- `mode="ask"` runs read-only, non-mutating forked queries on `claude` (`-p --resume --fork-session`), `codex` (`exec fork --ephemeral`), and `omp` (`-p --resume` on a copy of the session file in a temp `--session-dir`), leaving the target chat's live context untouched.
 - `ask(target, question)` works via MCP/omp tools and CLI, returning the answer text cleanly and failing cleanly on closed/unstarted chats without a session.
 
 ### M9 — Schema versioning & mid-wave migration
@@ -58,13 +58,13 @@ Completed and verified (166 passing tests across real `tmp_path`/git/`fcntl.floc
 **Exit criteria:**
 - Persisted JSON state files (`wave.json`, `guides/NN.json`, `chats/*.json`, `reviews/*.json`, `triggers.json`, `local/handles.json`) stamp `"schema_version": 1`; append-only JSONL logs (`events.jsonl`, `changes.jsonl`) stamp `"v": 1`; TOML configs accept optional `schema_version = 1`.
 - Readers stay backward-compatible with pre-versioned (`v0`) waves/files by upgrading in memory, and fail fast with a clear error when encountering a `schema_version` newer than supported.
-- `wavedev migrate` acquires the wave lock and atomically upgrades all `.wavedev/` state files in place, proven safe mid-wave in tests (active chats, pending triggers, in-flight guides, mixed-version JSONL logs).
+- `wavedev migrate` acquires the wave lock and atomically upgrades all `.wavedev/` state files in place, proven safe mid-wave in tests (active chats, registered triggers, in-flight guides, mixed-version JSONL logs).
 
 ### M10 — Operational polish & v1.0.0 release gate
 **Scope:** CLI ergonomics, tooling, docs, packaging (`cli.py`, `wave.py`, `pyproject.toml`, `AGENTS.md`, `README.md`).
 **Exit criteria:**
 - `wavedev doctor` verifies prerequisites (`git`, configured frontend `tmux`/`tern`, configured harness binaries, Codex hook trust status) and reports actionable fixes.
-- `wavedev status` surfaces open reviews, pending `sh` triggers (with approve hint), and active waiting questions alongside guide progress.
+- `wavedev status` surfaces open reviews, and active waiting questions alongside guide progress.
 - `ruff` check is configured in `pyproject.toml`, documented in `AGENTS.md`, and wired into CI; stray repo artifacts (`wavedev.zip`) are removed.
 - `README.md` covers installation (`uv tool install` / `pipx`), quickstart, profiles/hooks/harness config, and migration; live dogfood run passes and `v1.0.0` is tagged.
 

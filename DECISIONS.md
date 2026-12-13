@@ -45,7 +45,7 @@ An orchestrator that works with any harness, is easy to extend, and adapts to ea
 - A guide's lifecycle is **observed, not driven**: its state comes from hooks plus the explicit done signal.
 - wavedev moves chats forward only when the user explicitly asks. Example: "when 02 finishes, review 01 and 02 together, then route each its findings."
   - Such requests become **one-shot triggers** stored in the wave state (`wavedev when 02 done -- …`). Usually the manager writes them from the user's words.
-  - A trigger runs either a wavedev command or a shell command. Shell triggers run unattended, outside the harness's sandbox, so one created by an agent stays pending until the user approves it (`wavedev triggers approve N`). Triggers the user creates, and wavedev-command triggers, are active right away.
+  - Agents can register only wavedev commands (`run`). Shell triggers (`sh`) run unattended outside the harness sandbox, so only a human using `wavedev when … --sh` outside a managed chat should register them. All triggers are active immediately, without an approval step.
   - Whichever process records the event runs the trigger. Triggers can be listed and cancelled.
 - No workflow engine and no supervisor process. An autonomous "software factory" flow is not a goal, but triggers keep it possible.
 

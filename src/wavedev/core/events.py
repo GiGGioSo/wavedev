@@ -164,24 +164,22 @@ def _dispatch(wave, event, matching):
 
 def _notify(wave, event, cfg):
     try:
-        pending = event["name"] == "trigger.pending"
-        if not pending and not any(fnmatchcase(event["name"], pattern) for pattern in cfg["notify"]["events"]):
+        if not any(fnmatchcase(event["name"], pattern) for pattern in cfg["notify"]["events"]):
             return
         from . import chats
 
         record = store.read_json(store.wavedev_dir(wave) / "wave.json")
         frontend = chats.load_adapter("frontend", cfg["frontend"], cfg, wave)
         detail = event["guide"]
-        if pending:
-            data = event["data"]
-            detail = f"{ascii(data['sh'])}; {data['approve']}"
-        elif "id" in event["data"] and event["name"] in ("trigger.fired", "trigger.failed"):
+        if "id" in event["data"] and event["name"] in ("trigger.fired", "trigger.failed"):
             detail = str(event["data"]["id"])
         text = f"[wavedev] {event['name']} {detail or ''}".rstrip()
         if "type" in frontend.CAPS and cfg["notify"]["manager"] and record["manager"]:
             try:
-                handle = chats.handle(wave, record["manager"])
-                if handle and not handle.startswith("pid:") and frontend.alive(handle) and chats.read(wave, record["manager"])["status"] != "waiting":
+                local = chats._local(wave, record["manager"])
+                handle = local.get("handle")
+                if (handle and local.get("frontend", cfg["frontend"]) == cfg["frontend"]
+                        and frontend.alive(handle) and chats.read(wave, record["manager"])["status"] != "waiting"):
                     frontend.type_text(handle, text)
             except Exception as exc:
                 local_error(wave, f"manager notice: {exc}")

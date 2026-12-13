@@ -46,5 +46,5 @@ Before writing code:
 
 1. Reference the new adapter in `~/.config/wavedev/config.toml` or project `wavedev.toml` (`frontend = "<name>"` or `[chats.<profile>] harness = "<name>"`).
 2. Run the contract checks from `references/contracts.md` against the new module.
-3. Run `wavedev doctor` to verify binary detection and optional `doctor()` checks.
+3. Run `wavedev doctor` to verify binary detection and optional `doctor()` checks for user adapters and built-ins. It never imports project adapters; a project-only adapter reports `SKIP`.
 4. Smoke-test in a throwaway wave dir (`wavedev plan /tmp/wavedev-smoke --repo <repo>`), then clean up `/tmp/wavedev-smoke`.

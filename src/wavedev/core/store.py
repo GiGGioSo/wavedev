@@ -1,10 +1,12 @@
 import fcntl
 import json
 import os
+import stat
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from uuid import uuid4
 
 from . import WavedevError, migrate
 
@@ -62,6 +64,36 @@ def write_json(path: Path, data) -> None:
         os.replace(tmp.name, path)
     finally:
         Path(tmp.name).unlink(missing_ok=True)
+
+
+def replace_file(path: Path, data: bytes) -> None:
+    """Atomically replace path inside its existing parent, refusing a symlinked parent or leaf."""
+    try:
+        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise WavedevError(f"unsafe directory {path.parent}: {exc}") from exc
+    tmp = f".{path.name}.{uuid4().hex}.tmp"
+    try:
+        try:
+            if stat.S_ISLNK(os.stat(path.name, dir_fd=fd, follow_symlinks=False).st_mode):
+                raise WavedevError(f"refusing to replace symlink: {path}")
+        except FileNotFoundError:
+            pass
+        out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=fd)
+        try:
+            with os.fdopen(out, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(tmp, path.name, src_dir_fd=fd, dst_dir_fd=fd)
+        except BaseException:
+            try:
+                os.unlink(tmp, dir_fd=fd)
+            except FileNotFoundError:
+                pass
+            raise
+    finally:
+        os.close(fd)
 
 
 def _line_end(stream, end: int) -> int:

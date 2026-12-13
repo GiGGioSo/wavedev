@@ -35,6 +35,9 @@ def test_mcp_exposes_and_enforces_chat_role(wave, role):
         "status", "peek", "events", "question", "send", "start", "impl", "prune", "reopen",
         "record_change", "why", "changes", "commit_propose", "commit", "commits",
         "review", "when", "triggers", "cancel_trigger", "set", "layout", "ask"})
+    if not worker:
+        schema = next(t["inputSchema"] for t in listed["result"]["tools"] if t["name"] == "when")
+        assert "run" in schema["required"] and "sh" not in schema["properties"]
     assert not success["result"]["isError"] and success["result"]["content"][0]["type"] == "text"
     assert refusal["result"]["isError"]
     assert guides.load_state(wave, "02")["phase"] == "todo"

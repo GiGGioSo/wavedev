@@ -31,9 +31,11 @@ cd ~/src/myproject
 wavedev plan ~/waves/auth            # create the wave and start the planner (repo = cwd)
 # …write guides 01_*.md, 02_*.md with the planner…
 wavedev start 01 02                  # one plan chat per guide
-wavedev status                       # guides, versions, open reviews, pending triggers, questions
+wavedev status                       # guides, versions, open reviews, questions
 wavedev impl 01                      # approve 01's plan
 wavedev when 01 02 done -- review 01 02 --route each
+wavedev triggers                     # list active one-shot triggers
+wavedev when 01 done --sh 'make lint' # human CLI only; agents can schedule wavedev commands only
 wavedev manager                      # optional: a cheap chat that watches the wave for you
 ```
 

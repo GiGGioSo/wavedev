@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -93,6 +94,23 @@ def test_ask_joins_question_and_enforces_worker_role(wave, monkeypatch, capsys):
     assert not error.out and error.err.startswith("wavedev:") and "cannot call ask" in error.err
 
 
+def test_worker_cannot_approve_or_prune_via_cli(wave, fake_frontend, monkeypatch):
+    (wave / "01_task.md").touch()
+    (wave / "02_task.md").write_text("---\nplan: false\n---\n")
+    prefix = ["--wave", str(wave)]
+    assert cli.main([*prefix, "start", "01", "02"]) == 0
+    worker, = guides.load_state(wave, "02")["chats"]
+    monkeypatch.setenv("WAVEDEV_CHAT", worker)
+    panes = fake_frontend()["panes"]
+    assert cli.main([*prefix, "impl", "01"]) == 1
+    assert guides.load_state(wave, "01")["phase"] == "plan"
+    assert cli.main([*prefix, "prune", worker]) == 1
+    assert fake_frontend()["panes"] == panes
+    assert cli.main([*prefix, "manager"]) == 1
+    assert json.loads((wave / ".wavedev/wave.json").read_text())["manager"] is None
+    assert cli.main([*prefix, "status"]) == 0
+
+
 def test_cli_worker_lifecycle(wave, fake_frontend, capsys):
     def run(*args):
         return cli.main(["--wave", str(wave), *args])
@@ -153,14 +171,11 @@ def test_status_catches_drift_and_why_resolves_it(wave, capsys):
     assert f"reason missing: {drift['id']}" not in run("status")
 
 
-def test_status_surfaces_open_reviews_pending_triggers_and_questions(wave, capsys):
+def test_status_surfaces_open_reviews_and_questions(wave, capsys):
     directory = wave / ".wavedev"
     (wave / "01_task.md").touch()
     store.write_json(directory / "reviews/R1.json", {"id": "R1", "guides": ["01"], "chat": "R1", "status": "open"})
     store.write_json(directory / "reviews/R2.json", {"id": "R2", "guides": ["01"], "chat": "R2", "status": "done"})
-    store.write_json(directory / "triggers.json", [
-        {"id": 3, "when": {"event": "guide.done", "guides": ["01"]}, "sh": "make deploy", "pending": True},
-        {"id": 4, "when": {"event": "guide.done", "guides": ["01"]}, "sh": "make lint"}])
     store.write_json(directory / "chats/01-a.json", {"id": "01-a", "status": "waiting",
                                                      "question": {"kind": "plan", "text": "Plan"}})
     store.write_json(directory / "chats/01-b.json", {"id": "01-b", "status": "idle", "question": None})
@@ -168,10 +183,26 @@ def test_status_surfaces_open_reviews_pending_triggers_and_questions(wave, capsy
     lines = capsys.readouterr().out.splitlines()
     review = [line for line in lines if "R1" in line or "R2" in line]
     assert len(review) == 1 and "open" in review[0] and "01" in review[0]
-    trigger, = [line for line in lines if "make " in line]
-    assert "make deploy" in trigger and "wavedev triggers approve 3" in trigger
     question, = [line for line in lines if line.startswith("question")]
     assert "01-a" in question and "plan" in question
+
+
+def test_doctor_never_imports_project_adapters(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / "wavedev.toml"
+    project.write_text('root = true\nadapters_path = ["plugins"]\nfrontend = "tmux"\n'
+                       '[chats.default]\nharness = "custom"\n[chats.cheap]\nharness = "custom"\n')
+    for name in ("frontend/tmux.py", "harness/custom.py"):
+        plugin = tmp_path / "plugins" / name
+        plugin.parent.mkdir(parents=True)
+        plugin.write_text('raise RuntimeError("untrusted import")\n')
+    (tmp_path / "tmux").symlink_to(sys.executable)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    assert cli.main(["doctor"]) == 0
+    assert any(line.startswith("SKIP") and "custom" in line for line in capsys.readouterr().out.splitlines())
+    (tmp_path / "plugins/harness/custom.py").unlink()
+    assert cli.main(["doctor"]) == 1
+    assert any(line.startswith("FAIL") and "custom" in line for line in capsys.readouterr().out.splitlines())
 
 
 def test_doctor_reports_missing_binaries_and_codex_hook_trust(tmp_path, monkeypatch, capsys):
@@ -211,7 +242,7 @@ def test_doctor_reports_missing_binaries_and_codex_hook_trust(tmp_path, monkeypa
     assert doctor() == (0, [])
 
 
-def test_trigger_cli_preserves_child_arguments_and_refuses_chat_approval(wave, monkeypatch, capsys):
+def test_trigger_cli_preserves_child_arguments_and_refuses_chat_shell(wave, monkeypatch, capsys):
     (wave / "01_task.md").touch()
     prefix = ["--wave", str(wave)]
     assert cli.main([*prefix, "when", "01", "done", "--", "review", "01", "--route", "each"]) == 0
@@ -219,12 +250,18 @@ def test_trigger_cli_preserves_child_arguments_and_refuses_chat_approval(wave, m
     assert trigger["run"] == ["review", "01", "--route", "each"]
     assert cli.main([*prefix, "triggers"]) == 0
     assert json.loads(capsys.readouterr().out) == [trigger]
-    monkeypatch.setenv("WAVEDEV_CHAT", "")
-    assert cli.main([*prefix, "triggers", "approve", str(trigger["id"])]) == 1
+    shell = [*prefix, "when", "01", "done", "--sh", "echo hello"]
+    assert cli.main([*prefix, "manager"]) == 0
+    for chat in ("manager", ""):
+        monkeypatch.setenv("WAVEDEV_CHAT", chat)
+        assert cli.main(shell) == 1
+    monkeypatch.delenv("WAVEDEV_CHAT")
     assert cli.main([*prefix, "cancel_trigger", str(trigger["id"])]) == 0
     capsys.readouterr()
     assert cli.main([*prefix, "triggers"]) == 0
     assert json.loads(capsys.readouterr().out) == []
+    assert cli.main(shell) == 0
+    assert json.loads(capsys.readouterr().out)["sh"] == "echo hello"
 
 
 def test_set_changes_next_start_but_worker_cannot_override(wave, monkeypatch, capsys):
@@ -265,7 +302,20 @@ def test_record_change_attributes_merge_to_manager(wave, monkeypatch, capsys):
     assert guides.lookup(wave, "2").status == "dropped"
 
 
-def test_skills_path_and_install(tmp_path, monkeypatch, capsys):
+def test_skills_install_refuses_overlapping_paths(tmp_path):
+    # Exercise a disposable package copy so a regression cannot erase the real skills.
+    package = tmp_path / "wavedev"
+    shutil.copytree(Path(cli.__file__).parent, package)
+    bundled = package / "data/skills"
+    original = {p: p.read_bytes() for p in bundled.rglob("*") if p.is_file()}
+    for target in (bundled / "child", bundled, bundled.parent):
+        result = subprocess.run([sys.executable, "-m", "wavedev", "skills", "install", "--dir", str(target)],
+                                cwd=tmp_path)
+        assert result.returncode == 1
+        assert {p: p.read_bytes() for p in bundled.rglob("*") if p.is_file()} == original
+
+
+def test_skills_path_and_install(tmp_path, capsys):
     assert cli.main(["skills", "path"]) == 0
     bundled = Path(capsys.readouterr().out.strip())
     for name in ("wavedev-onboarding", "wavedev-adapter"):
@@ -287,9 +337,8 @@ def test_skills_path_and_install(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     assert not stale.exists() and unrelated.read_text(encoding="utf-8") == "keep"
 
-    home = tmp_path / "home"
+    home = Path.home()
     (home / ".claude").mkdir(parents=True)
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     assert cli.main(["skills", "install"]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert str(home / ".agents/skills/wavedev-onboarding") in lines
@@ -298,7 +347,7 @@ def test_skills_path_and_install(tmp_path, monkeypatch, capsys):
 
 
 def test_user_adapter_setup_and_custom_doctor(tmp_path, monkeypatch, capsys):
-    home = tmp_path / "home"
+    home = Path.home()
     adapters = home / ".config/wavedev/adapters"
     (adapters / "harness").mkdir(parents=True)
     (adapters / "frontend").mkdir(parents=True)
@@ -326,7 +375,6 @@ def test_user_adapter_setup_and_custom_doctor(tmp_path, monkeypatch, capsys):
     bin_dir.mkdir()
     (bin_dir / "git").write_text("#!/bin/sh\n")
     (bin_dir / "git").chmod(0o755)
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.delenv("CUSTOM_TOKEN", raising=False)
     monkeypatch.chdir(project)

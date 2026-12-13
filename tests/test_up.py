@@ -65,3 +65,12 @@ def test_setup_does_not_import_local_adapter(wave, monkeypatch):
     monkeypatch.setenv("WAVEDEV_ADAPTERS_PATH", '["plugins"]')
     monkeypatch.chdir(wave)
     assert cli.main(["setup", "claude"]) == 1
+
+
+def test_up_discovers_non_planner_harness(wave, monkeypatch):
+    monkeypatch.setenv("WAVEDEV_CHATS__DEFAULT__HARNESS", "claude")
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.setenv("FAKE_SESSION", "discovered")
+    assert cli.main(["up", str(wave)]) == 0
+    record = chats.read(wave, "planner")
+    assert (record["session"], record["harness"]) == ("discovered", "fake")

@@ -5,6 +5,7 @@ import shutil
 import sys
 from importlib.resources import as_file, files
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from .core import (
     WavedevError,
@@ -27,12 +28,14 @@ def _prepare_wave(path, repo, profile=None, session=None):
         if settings:
             raise WavedevError("--profile and --session are only available for a new wave")
     else:
-        repo = repo.resolve()
+        configured = git.configured_repo(path, config.resolve(path, flags=settings))
+        repo = (repo or configured or Path.cwd()).expanduser().resolve()
+        if configured and configured != repo:
+            settings["repo"] = str(repo)
         if not repo.is_dir():
             raise WavedevError(f"not a directory: {repo}")
         path.mkdir(parents=True, exist_ok=True)
         if settings:
-            config.resolve(path, flags=settings)
             directory.mkdir(exist_ok=True)
             # Never truncate a hand-written wave config, even before wave creation.
             with (directory / "config.toml").open("x", encoding="utf-8") as stream:
@@ -56,12 +59,23 @@ def _doctor(cwd, wave_arg):
         path = cwd  # Outside a wave, check the directory/user config layers.
     cfg = config.resolve(path)
     problems = [] if shutil.which("git") else ["git not found on PATH: install git"]
-    if cfg["frontend"] != "none":
-        adapter = chats.load_adapter("frontend", cfg["frontend"], cfg, path)
+
+    def check(kind, name, remedy):
+        try:
+            adapter = chats.load_adapter(kind, name, {}, path)
+        except WavedevError as exc:
+            if any((path / root / kind / f"{name}.py").is_file() for root in cfg.get("adapters_path", [])):
+                print(f"SKIP {kind} {name}: doctor does not execute project adapters")
+            else:
+                problems.append(str(exc))
+            return
         if hasattr(adapter, "doctor"):
             problems.extend(adapter.doctor())
         elif not shutil.which(adapter.NAME):
-            problems.append(f"frontend {adapter.NAME} not found on PATH: install it or set frontend = \"none\"")
+            problems.append(f"{kind} {adapter.NAME} not found on PATH: {remedy}")
+
+    if cfg["frontend"] != "none":
+        check("frontend", cfg["frontend"], 'install it or set frontend = "none"')
     harnesses = set()
     for role, name in cfg["roles"].items():
         if name not in cfg["chats"]:
@@ -69,11 +83,7 @@ def _doctor(cwd, wave_arg):
         else:
             harnesses.add(cfg["chats"][name]["harness"])
     for name in sorted(harnesses):
-        adapter = chats.load_adapter("harness", name, cfg, path)
-        if hasattr(adapter, "doctor"):
-            problems.extend(adapter.doctor())
-        elif not shutil.which(adapter.NAME):
-            problems.append(f"harness {adapter.NAME} not found on PATH: install it or pick another harness")
+        check("harness", name, "install it or pick another harness")
     for problem in problems:
         print(f"FAIL {problem}")
     print(f"checked git, frontend {cfg['frontend']}, harnesses {', '.join(sorted(harnesses))}: "
@@ -87,7 +97,7 @@ def _skills(action: str, directory: Path | None) -> int:
         print(source_ref)
         return 0
     if directory is not None:
-        targets = [directory.expanduser().resolve()]
+        targets = [directory.expanduser()]
     else:
         home = Path.home()
         targets = [home / ".agents/skills"]
@@ -95,16 +105,27 @@ def _skills(action: str, directory: Path | None) -> int:
             if (home / dot).is_dir():
                 targets.append(home / dot / "skills")
     with as_file(source_ref) as source:
+        source = source.resolve()
+        targets = [target.resolve() for target in targets]
+        if any(target.is_relative_to(source) or source.is_relative_to(target) for target in targets):
+            raise WavedevError("skills installation directory overlaps bundled skills")
         skills = sorted(p for p in source.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
         for target in targets:
             target.mkdir(parents=True, exist_ok=True)
             for skill in skills:
                 dest = target / skill.name
-                if dest.is_symlink() or dest.is_file():
-                    dest.unlink()
-                elif dest.exists():
-                    shutil.rmtree(dest)
-                shutil.copytree(skill, dest)
+                with TemporaryDirectory(dir=target) as tmp:
+                    staged = Path(tmp) / "new"
+                    previous = Path(tmp) / "old"
+                    shutil.copytree(skill, staged)
+                    if dest.is_symlink() or dest.exists():
+                        dest.replace(previous)
+                    try:
+                        staged.replace(dest)
+                    except OSError:
+                        if previous.is_symlink() or previous.exists():
+                            previous.replace(dest)
+                        raise
                 print(dest)
     return 0
 
@@ -147,7 +168,7 @@ def main(argv=None) -> int:
     up = command("up", "adopt the current harness session as planner")
     for sub in (plan, up):
         sub.add_argument("wave_dir", type=Path)
-        sub.add_argument("--repo", type=Path, default=Path.cwd())
+        sub.add_argument("--repo", type=Path)
         sub.add_argument("--session")
     up.add_argument("--harness")
     plan.add_argument("--profile")
@@ -170,13 +191,11 @@ def main(argv=None) -> int:
     when = command("when", "register a one-shot trigger")
     when.add_argument("condition", nargs="+", metavar="GUIDE ... EVENT")
     when.add_argument("--sh", default=argparse.SUPPRESS)
-    trigger_list = command("triggers", "list or approve triggers")
-    approve = trigger_list.add_subparsers(dest="action").add_parser("approve", parents=[common])
-    approve.add_argument("id", type=int)
+    command("triggers", "list triggers")
     command("cancel_trigger", "cancel a trigger").add_argument("id", type=int)
     command("manager", "start the wave's manager")
     command("start", "start worker chats").add_argument("guides", nargs="+")
-    command("impl", "approve a guide's plan").add_argument("guide")
+    command("impl", "accept a guide's plan and start implementation").add_argument("guide")
     setting = command("set", "override a guide setting")
     setting.add_argument("guide")
     setting.add_argument("key")
@@ -264,6 +283,9 @@ def main(argv=None) -> int:
             params = vars(args)
             name = params.pop("command")
             path = wave.find_wave(cwd, params.pop("wave", None))
+            if name in ("manager", "worktree", "migrate") and (cid := os.environ.get("WAVEDEV_CHAT")):
+                if (role := chats.read(path, cid)["role"]) not in ("planner", "manager"):
+                    raise WavedevError(f"{role} cannot call {name}")
             if name == "mcp":
                 mcp.serve(path, args.chat, sys.stdin, sys.stdout)
             elif name == "manager":
@@ -274,12 +296,12 @@ def main(argv=None) -> int:
                 print(git.remove_worktree(path, args.id, args.delete_branch))
             elif name == "migrate":
                 print(f"migrated {migrate.migrate(path)} state files to schema {migrate.CURRENT}")
-            elif name == "triggers" and params.pop("action") == "approve":
-                print(json.dumps(triggers.approve(path, args.id)))
-            elif name == "findings":
-                print(tools.call(path, name, {"text": sys.stdin.read()}, os.environ.get("WAVEDEV_CHAT")))
             else:
                 caller = None
+                if name not in ("status", "events", "question", "peek", "changes", "triggers"):
+                    caller = os.environ.get("WAVEDEV_CHAT") or None
+                if name == "findings":
+                    params["text"] = sys.stdin.read()
                 if name in ("send", "why") and "text" in params:
                     params["text"] = " ".join(params["text"])
                 if name == "ask":
@@ -296,9 +318,10 @@ def main(argv=None) -> int:
                         params["run"] = run
                     if len(condition) < 2:
                         raise WavedevError("when requires at least one guide and an event")
+                    if "sh" in params:
+                        print(json.dumps(triggers.add(path, condition[:-1], condition[-1], caller=caller, **params)))
+                        return 0
                     params["guides"], params["event"] = condition[:-1], condition[-1]
-                if name in ("ask", "when", "set", "record_change"):
-                    caller = os.environ.get("WAVEDEV_CHAT") or None
                 print(tools.call(path, name, params, caller=caller))
     except (WavedevError, OSError, ValueError) as exc:
         print(f"wavedev: {exc}", file=sys.stderr)

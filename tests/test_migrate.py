@@ -70,3 +70,23 @@ def test_newer_schema_fails_fast_without_writing(wave, target):
     if target in ("wave.json", "triggers.json"):
         assert cli.main(["--wave", str(wave), "migrate"]) == 1
         assert guide.read_text() == '{"id": "01"}'
+
+
+@pytest.mark.parametrize(("target", "data"), [
+    ("reviews/R1.json", []),
+    ("reviews/R1.json", {"schema_version": True}),
+    ("triggers.json", {"schema_version": 1}),
+    ("triggers.json", {"schema_version": 1, "triggers": {}}),
+    ("local/handles.json", []),
+])
+def test_migration_rejects_malformed_state_before_writing(wave, target, data):
+    root = store.wavedev_dir(wave)
+    earlier = root / "guides/01.json"
+    earlier.parent.mkdir(exist_ok=True)
+    earlier.write_bytes(b'{"id":"01"}')
+    bad = root / target
+    bad.parent.mkdir(exist_ok=True)
+    bad.write_text(json.dumps(data))
+    with pytest.raises(WavedevError, match=target):
+        migrate.migrate(wave)
+    assert earlier.read_bytes() == b'{"id":"01"}'

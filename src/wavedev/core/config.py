@@ -8,6 +8,9 @@ from . import WavedevError
 from .migrate import load_config
 from .store import wavedev_dir
 
+# Identity and runner/launch context, never config keys.
+_NOT_CONFIG = {"WAVEDEV_WAVE", "WAVEDEV_CHAT", "WAVEDEV_REPO", "WAVEDEV_EVENT", "WAVEDEV_GUIDE",
+               "WAVEDEV_EVENT_CHAT", "WAVEDEV_LAUNCH"}
 RESERVED_META = {"status", "dropped_reason", "merged_into", "split_from", "depends_on"}
 
 
@@ -49,7 +52,7 @@ def parse_value(raw: str):
 def _from_env(env: Mapping[str, str]) -> dict:
     layer = {}
     for name, raw in env.items():
-        if not name.startswith("WAVEDEV_") or name in {"WAVEDEV_WAVE", "WAVEDEV_CHAT"}:
+        if not name.startswith("WAVEDEV_") or name in _NOT_CONFIG:
             continue
         value = parse_value(raw)
         for key in reversed(name.removeprefix("WAVEDEV_").lower().split("__")):

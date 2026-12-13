@@ -1,5 +1,7 @@
 import json
+import shlex
 import subprocess
+import sys
 
 import pytest
 
@@ -139,3 +141,33 @@ def test_propose_and_commit_only_selected_literal_paths(wave):
     with pytest.raises(WavedevError, match="dropped"):
         tools.call(wave, "commit", args | {"paths": ["a1"]}, planner)
     assert git(repo, "diff", "--cached", "--name-only") == b"a1\n"
+
+
+def test_patch_excludes_in_repo_wave(wave):
+    repo = wave.parent / "repo"
+    wave = wave.rename(repo / "plans[1]")
+    worker = start(wave, "01", "commit: {instruct: false}\ncode_changes: true\n")
+    git(repo, "add", "--", "plans[1]/reports/01.md")
+    with pytest.raises(WavedevError, match="no changes"):
+        tools.call(wave, "done", {}, worker)
+    (repo / "source.py").write_text("x = 1\n")
+    tools.call(wave, "done", {}, worker)
+    patch = (wave / ".wavedev/patches/01.patch").read_bytes()
+    assert b"diff --git a/source.py b/source.py" in patch and b"plans[1]/" not in patch
+
+
+def test_commit_hook_can_read_wave_status(wave):
+    start(wave, "01")
+    repo = wave.parent / "repo"
+    (repo / "source.py").touch()
+    hook = repo / ".git/hooks/pre-commit"
+    cmd = [sys.executable, "-P", "-m", "wavedev", "--wave", str(wave), "status"]
+    hook.write_text("#!/bin/sh\nexec " + shlex.join(cmd) + "\n")
+    hook.chmod(0o755)
+    subprocess.run([sys.executable, "-P", "-c",
+                    "from pathlib import Path; import sys; from wavedev.core import tools; "
+                    "tools.call(Path(sys.argv[1]), 'commit', "
+                    "{'guide': '01', 'paths': ['source.py'], 'message': 'change'}, None)", str(wave)],
+                   timeout=5, check=True)
+    sha = git(repo, "rev-parse", "HEAD").decode().strip()
+    assert claims(wave, "01") == [{"sha": sha, "shared_with": []}]

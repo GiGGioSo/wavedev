@@ -42,11 +42,11 @@ def test_walk_includes_root_and_excludes_home(tmp_path):
 def test_env_nested_keys_and_value_types(tmp_path):
     env = {"WAVEDEV_COMMIT__INSTRUCT": "false", "WAVEDEV_NUMBER": "42",
            "WAVEDEV_ADD_DIRS": '["src", "tests"]', "WAVEDEV_PROFILES__DEFAULT__ROLES__IMPL": "cheap",
-           "WAVEDEV_WAVE": "runtime", "WAVEDEV_CHAT": "runtime"}
+           "WAVEDEV_WAVE": "runtime", "WAVEDEV_CHAT": "runtime", "WAVEDEV_REPO": "/elsewhere"}
     cfg = resolve(tmp_path / "wave", env=env, home=tmp_path)
     assert cfg["commit"]["instruct"] is False and cfg["number"] == 42
     assert cfg["add_dirs"] == ["src", "tests"] and cfg["roles"]["impl"] == "cheap"
-    assert "wave" not in cfg and "chat" not in cfg
+    assert "wave" not in cfg and "chat" not in cfg and cfg["repo"] == ""
 
 
 def test_profile_definitions_merge_before_expansion(tmp_path):

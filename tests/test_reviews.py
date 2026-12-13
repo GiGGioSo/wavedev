@@ -18,7 +18,9 @@ def test_refuses_missing_dropped_or_incomplete_guide_before_launch(wave):
     tools.call(wave, "done", {}, "01-a")
     (wave / "02_pending.md").touch()
     (wave / "03_dropped.md").write_text("---\nstatus: dropped\n---\n")
-    for gid, reason in [("02", "not done"), ("03", "dropped"), ("04", "unknown")]:
+    with pytest.raises(WavedevError, match="dropped"):
+        reviews.start(wave, ["03"], "none", None)
+    for gid, reason in [("02", "not done"), ("04", "unknown")]:
         with pytest.raises(WavedevError, match=reason):
             reviews.start(wave, ["01", gid], "none", None)
     assert guides.load_state(wave, "01")["reviews"] == []

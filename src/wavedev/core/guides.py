@@ -83,10 +83,14 @@ def other_states(wave, gid):
     return (store.read_json(p) for p in sorted(directory.glob("*.json")) if p.stem != gid)
 
 
-def write_report(wave: Path, gid: str, text: str) -> None:
+def _require_worker(guide, state, caller):
+    if guide.status != "active" or not state["chats"] or state["chats"][-1] != caller:
+        raise WavedevError(f"{caller} is not the current worker of an active guide {guide.id}")
+
+
+def write_report(wave: Path, gid: str, text: str, caller: str | None = None) -> None:
     from . import history
 
-    guide = lookup(wave, gid)
     pieces = re.split(r"^##[ \t]+(.*?)[ \t]*\r?$", text, flags=re.MULTILINE)
     if pieces[0].strip() or pieces[1::2] != ["Summary", "Checks"]:
         raise WavedevError("report must have exactly ## Summary followed by ## Checks")
@@ -97,9 +101,12 @@ def write_report(wave: Path, gid: str, text: str) -> None:
     except UnicodeEncodeError as exc:
         raise WavedevError(f"report is not valid text: {exc}") from exc
     with store.lock(wave):
+        guide = lookup(wave, gid)
+        if caller is not None:
+            _require_worker(guide, load_state(wave, guide.id), caller)
         path = wave / "reports" / f"{guide.id}.md"
         path.parent.mkdir(exist_ok=True)
-        path.write_bytes(data)
+        store.replace_file(path, data)
         history.snapshot(wave)
 
 
@@ -109,6 +116,8 @@ def check_done(wave: Path, gid: str, *, finish_by: str | None = None) -> list[st
         guide = lookup(wave, gid)
         gid = guide.id
         state = load_state(wave, gid)
+        if finish_by is not None:
+            _require_worker(guide, state, finish_by)
         cfg = settings(wave, guide)
         cwd = git.workdir(wave, state, cfg)
         base, head = state["base"], git.head(cwd)
@@ -130,7 +139,7 @@ def check_done(wave: Path, gid: str, *, finish_by: str | None = None) -> list[st
                 reasons.append("edited files have uncommitted changes")
         else:
             if base:
-                patch = git.patch(cwd, base)
+                patch = git.patch(cwd, base, exclude=wave)
             if cfg["code_changes"] and not patch:
                 reasons.append("no changes since base" if base else "no base commit")
         if reasons or finish_by is None:

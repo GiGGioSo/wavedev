@@ -115,4 +115,6 @@ def own_session(env):
 
 def transcript(chat, transcript_path):
     path = Path(transcript_path) if transcript_path else None
+    if path and chat.session and path.name != f"{chat.session}.jsonl":
+        return None
     return path if path and path.is_file() else None

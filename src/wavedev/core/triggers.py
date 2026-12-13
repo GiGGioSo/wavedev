@@ -26,8 +26,8 @@ def add(wave, gids, event, run=None, sh=None, caller=None):
         raise WavedevError("expected wavedev command arguments")
     if sh is not None and (not isinstance(sh, str) or not sh.strip() or '\0' in sh):
         raise WavedevError("expected a shell command")
-    if caller is None:
-        caller = os.environ.get("WAVEDEV_CHAT")
+    if sh is not None and (caller is not None or "WAVEDEV_CHAT" in os.environ):
+        raise WavedevError("shell triggers require a terminal outside a wavedev chat")
     with store.lock(wave):
         known = {g.id: g.status for g in load_guides(wave)}
         ids = list(dict.fromkeys(str(gid).zfill(2) for gid in gids))
@@ -46,12 +46,7 @@ def add(wave, gids, event, run=None, sh=None, caller=None):
         trigger.update({"run": run} if sh is None else {"sh": sh})
         if caller == "user":  # A chat named 'user' is not a trusted terminal.
             trigger["agent"] = True
-        if sh is not None and caller is not None:
-            trigger["pending"] = True
         store.write_json(_path(wave), [*list_triggers(wave), trigger])
-        if trigger.get("pending"):
-            events._record(wave, "trigger.pending", None, caller, {
-                "id": number, "sh": sh, "approve": f"wavedev triggers approve {number}"})
     return trigger
 
 
@@ -102,52 +97,25 @@ def collect(wave, event):
         return []
     dropped = {g.id for g in load_guides(wave) if g.status == "dropped"}
     keep, fire = [], []
+    affected = set(_affected(event))
     for trigger in records:
         when = trigger["when"]
         live = set(when["guides"]) - dropped
         if not live:
             continue
-        matches = event["name"] == when["event"] and not live.isdisjoint(_affected(event))
-        if (matches and not trigger.get("pending") and
-                (event["name"] not in _STATEFUL or _reached(wave, event["name"], live))):
+        name = when["event"]
+        matches = event["name"] == name and not live.isdisjoint(affected)
+        if name in _STATEFUL:
+            if event["name"] == "change.recorded":
+                matches = not affected.isdisjoint(when["guides"])
+            matches = matches and _reached(wave, name, live)
+        if matches:
             fire.append(trigger)
         else:
             keep.append(trigger)
     if len(keep) != len(records):
         store.write_json(_path(wave), keep)
     return fire
-
-
-def approve(wave, id):
-    if "WAVEDEV_CHAT" in os.environ:
-        raise WavedevError("trigger approval requires a terminal outside a wavedev chat")
-    with store.lock(wave):
-        records = list_triggers(wave)
-        trigger = _find(records, id)
-        if not trigger.pop("pending", False):
-            raise WavedevError(f"trigger {id} is not pending")
-        when = trigger["when"]
-        live = set(when["guides"]) - {g.id for g in load_guides(wave) if g.status == "dropped"}
-        event = None
-        stateful = when["event"] in _STATEFUL
-        if live and (not stateful or _reached(wave, when["event"], live)):
-            # Use event order rather than clocks. A transient match predating
-            # registration isn't a current condition; stateful matches can be.
-            for row in reversed(store.read_jsonl(store.wavedev_dir(wave) / "events.jsonl")):
-                if not stateful and row["name"] == "trigger.pending" and row["data"].get("id") == id:
-                    break
-                if row["name"] == when["event"] and not live.isdisjoint(_affected(row)):
-                    event = row
-                    if stateful:
-                        break
-            if stateful and event is None:
-                event = events._record(wave, "trigger.approved", None, None, {"id": id})
-        if not live or event is not None:
-            records.remove(trigger)
-        store.write_json(_path(wave), records)
-    if event is not None:
-        dispatch(wave, trigger, event)
-    return trigger
 
 
 def dispatch(wave, trigger, event):

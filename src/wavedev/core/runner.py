@@ -18,9 +18,11 @@ def spawn(wave: Path, event: dict, *, run: list[str] | None = None, sh: str | No
     env = os.environ | {"WAVEDEV_WAVE": str(wave.resolve()), "WAVEDEV_REPO": str(repo),
                         "WAVEDEV_EVENT": event["name"], "WAVEDEV_GUIDE": event["guide"] or ""}
     env.pop("WAVEDEV_CHAT", None)
-    chat = caller if run is not None else event["chat"]
-    if chat is not None:
-        env["WAVEDEV_CHAT"] = chat
+    env.pop("WAVEDEV_EVENT_CHAT", None)
+    if event["chat"] is not None:
+        env["WAVEDEV_EVENT_CHAT"] = event["chat"]
+    if run is not None and caller is not None:
+        env["WAVEDEV_CHAT"] = caller
     argv = ([sys.executable, "-P", "-m", "wavedev", "--wave", env["WAVEDEV_WAVE"], *run]
             if run is not None else ["/bin/sh", "-c", sh or ""])
     log = store.wavedev_dir(wave) / "local" / ("handlers.log" if trigger is None else "triggers.log")
@@ -46,7 +48,7 @@ def _wait():
         detail = {"error": str(exc)}
     print(f"trigger {trigger} failed: {detail}", file=sys.stderr)
     events.emit(Path(os.environ["WAVEDEV_WAVE"]), "trigger.failed",
-                os.environ.get("WAVEDEV_GUIDE") or None, os.environ.get("WAVEDEV_CHAT"),
+                os.environ.get("WAVEDEV_GUIDE") or None, os.environ.get("WAVEDEV_EVENT_CHAT"),
                 {"id": trigger} | detail)
 
 

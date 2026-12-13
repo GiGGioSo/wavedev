@@ -6,11 +6,16 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import WavedevError, store
+from . import WavedevError, config, store
+
+
+def configured_repo(wave: Path, cfg: dict) -> Path | None:
+    return (wave / Path(cfg["repo"]).expanduser()).resolve() if cfg["repo"] else None
 
 
 def repo(wave: Path) -> Path:
-    return Path(store.read_json(store.wavedev_dir(wave) / "wave.json")["repo"])
+    configured = configured_repo(wave, config.resolve(wave))
+    return configured or Path(store.read_json(store.wavedev_dir(wave) / "wave.json")["repo"])
 
 
 def run(cwd: Path, *args, allowed=(0,), env=None, text=True) -> subprocess.CompletedProcess:
@@ -59,7 +64,12 @@ def dirty_paths(cwd, state):
     return sorted(os.fsdecode(row[3:]) for row in status.stdout.split(b"\0") if row)
 
 
-def patch(cwd, base):
+def patch(cwd, base, exclude=None):
+    paths = ["."]
+    if exclude is not None:
+        root, excluded = cwd.resolve(), exclude.resolve()
+        if excluded.is_relative_to(root):
+            paths.append(f":(exclude,literal){excluded.relative_to(root)}")
     # Copy the worktree's index so even force-added ignored files remain tracked.
     with TemporaryDirectory() as tmp:
         index = Path(tmp) / "index"
@@ -67,15 +77,19 @@ def patch(cwd, base):
         if real.exists():
             shutil.copyfile(real, index)
         env = os.environ | {"GIT_INDEX_FILE": str(index)}
-        run(cwd, "add", "-A", "--", ".", env=env)
-        return run(cwd, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", base, "--",
+        run(cwd, "add", "-A", "--", *paths, env=env)
+        return run(cwd, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", base, "--", *paths,
                    text=False, env=env).stdout
 
 
-def commit_paths(cwd, paths, message):
+def select_paths(cwd, paths):
     selected = [relative_path(cwd, p) for p in paths]
     if not selected or None in selected:
         raise WavedevError("commit needs nonempty paths inside the guide's working tree")
+    return selected
+
+
+def commit_paths(cwd, selected, message):
     run(cwd, "--literal-pathspecs", "add", "-A", "--", *selected)
     run(cwd, "--literal-pathspecs", "commit", "-m", message, "--", *selected, text=False)
     return head(cwd)

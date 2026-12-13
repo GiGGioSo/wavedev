@@ -22,6 +22,16 @@ def test_load_guides(tmp_path):
     assert parse_front_matter(body) == ({}, body)
 
 
+def test_front_matter_refuses_symlinked_guide(wave):
+    sentinel = wave.parent / "outside.md"
+    sentinel.write_text("# Outside\n")
+    (wave / "01_guide.md").symlink_to(sentinel)
+    guide, = load_guides(wave)
+    with pytest.raises(WavedevError):
+        set_front_matter(guide.path, {"status": "dropped"})
+    assert sentinel.read_text() == "# Outside\n"
+
+
 def test_update_front_matter_preserves_other_text(tmp_path):
     old, new = [tmp_path / name for name in ("01_existing.md", "02_new.md")]
     old.write_text("---\n# owner\nprofile: deep\nstatus: active  # keep\n---\nText\n")

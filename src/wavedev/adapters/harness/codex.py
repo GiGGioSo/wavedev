@@ -217,6 +217,8 @@ def own_session(env: Mapping) -> str | None:
 
 def transcript(chat: Chat, transcript_path: str | None) -> Path | None:
     if transcript_path and (path := Path(transcript_path)).is_file():
+        if chat.session and not path.name.endswith(f"-{chat.session}.jsonl"):
+            return None
         return path
     if chat.session:
         suffix = f"-{chat.session}.jsonl"

@@ -27,10 +27,10 @@ _TOOLS = {
     "start": ("Start workers for the specified guides.", {"guides": _STRINGS}, {}),
     "impl": ("Approve a guide's plan and enter implementation.", {"guide": _STRING}, {}),
     "review": ("Review completed guides.", {"guides": _STRINGS}, {"route": _STRING}),
-    "when": ("Run a command once a guide condition matches.",
-             {"guides": _STRINGS, "event": _STRING}, {"run": _STRINGS, "sh": _STRING}),
-    "triggers": ("List active and pending triggers.", {}, {}),
-    "cancel_trigger": ("Cancel an active or pending trigger.", {"id": _COUNT}, {}),
+    "when": ("Run a wavedev command once a guide condition matches.",
+             {"guides": _STRINGS, "event": _STRING, "run": _STRINGS}, {}),
+    "triggers": ("List active triggers.", {}, {}),
+    "cancel_trigger": ("Cancel an active trigger.", {"id": _COUNT}, {}),
     "prune": ("Close selected chats, or idle and done workers when omitted.", {}, {"chats": _STRINGS}),
     "reopen": ("Resume a closed chat.", {"target": _STRING}, {}),
     "commit_propose": ("List dirty edited paths and shared candidates.", {"guide": _STRING}, {}),
@@ -84,28 +84,29 @@ def _validate(name, args):
 
 
 def _commit_tool(wave, name, args, caller):
+    def claim(state, add, remove):
+        gid = state["id"]
+        new = git.update_claims(wave, state, guides.other_states(wave, gid), add, remove)
+        if new:
+            events._record(wave, "commit.claimed", gid, caller, {"commits": new})
+        return state["commits"]
+
     with store.lock(wave):
         guide = guides.lookup(wave, args["guide"])
         gid = guide.id
         state = guides.load_state(wave, gid)
         cwd = git.workdir(wave, state, guides.settings(wave, guide))
-        others = guides.other_states(wave, gid)
         if name == "commit_propose":
             paths = git.dirty_paths(cwd, state)
             shared = {}
-            for other in others:
+            for other in guides.other_states(wave, gid):
                 if paths and other["edited"]:
                     other_guide = guides.lookup(wave, other["id"])
                     root = git.workdir(wave, other, guides.settings(wave, other_guide))
                     for path in git.edited_paths(root, other).intersection(paths):
                         shared.setdefault(path, []).append(other["id"])
             return {"paths": paths, "shared": shared}
-        if name == "commit":
-            if guide.status == "dropped":
-                raise WavedevError(f"guide {gid} is dropped")
-            add = [git.commit_paths(cwd, args["paths"], args["message"])]
-            remove = []
-        else:
+        if name == "commits":
             add = git.resolve_commits(cwd, args.get("add", ()))
             # Match claims, not git objects: a claimed commit may no longer exist.
             held = [c["sha"] for c in state["commits"]]
@@ -117,10 +118,17 @@ def _commit_tool(wave, name, args, caller):
                 remove.append(match[0])
             if set(add).intersection(remove):
                 raise WavedevError("cannot add and remove the same commit")
-        new = git.update_claims(wave, state, others, add, remove)
-        if new:
-            events._record(wave, "commit.claimed", gid, caller, {"commits": new})
-    return state["commits"]
+            return claim(state, add, remove)
+        if guide.status == "dropped":
+            raise WavedevError(f"guide {gid} is dropped")
+        selected = git.select_paths(cwd, args["paths"])
+
+    # Project hooks may call wavedev and take this same lock.
+    sha = git.commit_paths(cwd, selected, args["message"])
+    with store.lock(wave):
+        if guides.lookup(wave, gid).status == "dropped":
+            raise WavedevError(f"guide {gid} is dropped; commit {sha} was not claimed")
+        return claim(guides.load_state(wave, gid), [sha], [])
 
 
 def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
@@ -182,8 +190,7 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
             cid = reviews.start(wave, args["guides"], args.get("route", "none"), caller)
             return chats.launch_hint(wave, cid)
         case "when":
-            return json.dumps(triggers.add(wave, args["guides"], args["event"],
-                                           args.get("run"), args.get("sh"), caller))
+            return json.dumps(triggers.add(wave, args["guides"], args["event"], run=args["run"], caller=caller))
         case "triggers":
             return json.dumps(triggers.list_triggers(wave))
         case "cancel_trigger":
@@ -203,7 +210,7 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
                 raise WavedevError(f"{name} needs a caller with a guide")
             gid = chat["guide"]
             if name == "report":
-                guides.write_report(wave, gid, args["text"])
+                guides.write_report(wave, gid, args["text"], caller)
                 return f"report for guide {gid} saved"
             reasons = guides.check_done(wave, gid, finish_by=caller)
             if reasons:

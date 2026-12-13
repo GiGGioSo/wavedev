@@ -52,3 +52,19 @@ def test_commit_off_accepts_untracked_and_tracked_changes(wave):
     assert guides.check_done(wave, "2") == []
     subprocess.run(["git", "add", "new"], cwd=repo, check=True)
     assert guides.check_done(wave, "2") == []
+
+
+@pytest.mark.parametrize("directory", [True, False])
+def test_report_refuses_symlinks(wave, directory):
+    (wave / "01_feature.md").touch()
+    sentinel = wave.parent / "01.md"
+    sentinel.write_text("outside")
+    reports = wave / "reports"
+    if directory:
+        reports.symlink_to(sentinel.parent)
+    else:
+        reports.mkdir()
+        (reports / "01.md").symlink_to(sentinel)
+    with pytest.raises(WavedevError):
+        guides.write_report(wave, "01", REPORT)
+    assert sentinel.read_text() == "outside"

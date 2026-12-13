@@ -1,9 +1,10 @@
+import shutil
 from pathlib import Path
 
 import pytest
 
 from wavedev import cli
-from wavedev.core import WavedevError, chats, git, guides, store
+from wavedev.core import WavedevError, chats, git, guides, store, tools
 
 
 def guide(wave, gid, fields):
@@ -90,7 +91,8 @@ def test_switching_harness_starts_fresh_chat_in_original_pane(wave, fake_fronten
     path = Path.home() / ".config/wavedev/adapters/harness/alternate.py"
     path.parent.mkdir(parents=True)
     path.symlink_to(Path(__file__).parent.resolve() / "fakes/harness/fake.py")
-    guide(wave, "01", "isolation: guide\nroles: {impl: cheap}\nchats: {cheap: {harness: alternate, model: test-model}}")
+    guide(wave, "01", "isolation: guide\ncode_changes: false\nroles: {impl: cheap}\n"
+          "chats: {cheap: {harness: alternate, model: test-model}}")
     cid, = chats.start_guides(wave, ["1"], by=None)
     pane = chats.handle(wave, cid)
     chats.impl(wave, "1", by=None)
@@ -100,6 +102,14 @@ def test_switching_harness_starts_fresh_chat_in_original_pane(wave, fake_fronten
     assert new["session"] != chats.read(wave, cid)["session"]
     assert chats.handle(wave, cid) is None and chats.handle(wave, "01-b") == pane
     assert "fake-agent start 01-b" in Path(fake_frontend()["panes"][pane]["argv"][1]).read_text()
+    report = {"text": "## Summary\nImplemented.\n## Checks\nVerified.\n"}
+    tools.call(wave, "report", report, new["id"])
+    with pytest.raises(WavedevError):
+        tools.call(wave, "report", report, cid)
+    with pytest.raises(WavedevError):
+        tools.call(wave, "done", {}, cid)
+    tools.call(wave, "done", {}, new["id"])
+    assert guides.load_state(wave, "01")["phase"] == "done"
 
 
 def test_approval_of_closed_pane_updates_reopen_directory(wave, fake_frontend):
@@ -140,3 +150,32 @@ def test_worktrees_mix_isolation_and_survive_removal(wave):
     chats.start_guides(wave, ["4"], by=None)
     assert guides.load_state(wave, "04")["base"] == git.head(tree) != git.head(git.repo(wave))
     assert guides.load_state(wave, "04")["branch"] == "wavedev/wave/wave"
+
+
+def test_relocated_repo_drives_git_and_reopened_chat(wave, fake_frontend):
+    guide(wave, "01", "plan: false")
+    cid, = chats.start_guides(wave, ["01"], None)
+    chats.prune(wave, [cid], None)
+    original = git.repo(wave)
+    relocated = shutil.copytree(original, wave.parent / "copy")
+    git.run(relocated, "commit", "--allow-empty", "-m", "relocated")
+    (wave / "wavedev.toml").write_text('repo = "../copy"\n')
+    chats.reopen(wave, cid)
+    assert fake_frontend()["panes"][chats.handle(wave, cid)]["cwd"] == str(relocated)
+    guide(wave, "02", "plan: false")
+    chats.start_guides(wave, ["02"], None)
+    assert guides.load_state(wave, "02")["base"] == git.head(relocated) != git.head(original)
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_plan_repo_precedence(wave, fake_frontend, explicit, monkeypatch):
+    monkeypatch.chdir(wave.parent)
+    fresh = wave.parent / "fresh"
+    configured = Path.home() / "configured"
+    configured.mkdir()
+    (wave.parent / "wavedev.toml").write_text('repo = "~/configured"\n' + (wave / ".wavedev/config.toml").read_text())
+    repo = wave.parent / "repo" if explicit else configured
+    flags = ["--repo", str(repo)] if explicit else []
+    assert cli.main(["plan", str(fresh), *flags]) == 0
+    assert store.read_json(fresh / ".wavedev/wave.json")["repo"] == str(repo)
+    assert fake_frontend()["panes"][chats.handle(fresh, "planner")]["cwd"] == str(repo)

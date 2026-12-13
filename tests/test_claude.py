@@ -111,3 +111,11 @@ def test_resume(chat, phase, permission):
 ])
 def test_translate(chat, native, payload, name, data):
     assert claude.translate(native, payload, chat) == ([{"name": name, "data": data}] if name else [])
+
+
+def test_transcript_matches_session(chat):
+    source = chat.cwd / f"{chat.session}.jsonl"
+    source.touch()
+    assert claude.transcript(chat, str(source)) == source
+    chat.session = "other"
+    assert claude.transcript(chat, str(source)) is None

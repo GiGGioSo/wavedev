@@ -209,3 +209,80 @@ def test_read_refuses_record_with_wrong_identity(wave):
     store.write_json(wave / ".wavedev/chats/planner.json", {"id": "../outside"})
     with pytest.raises(WavedevError):
         chats.read(wave, "planner")
+
+
+def test_failed_respawn_blocks_send_until_impl_retry(wave, fake_frontend):
+    (wave / "01_task.md").touch()
+    cid, = chats.start_guides(wave, ["1"], by=None)
+    config = wave / ".wavedev/config.toml"
+    original = config.read_text()
+    config.write_text(original + '\n[chats.default.env]\n"bad-key" = "value"\n')
+    with pytest.raises(WavedevError, match="bad-key"):
+        chats.impl(wave, "1", by=None)
+    config.write_text(original)
+    with pytest.raises(WavedevError, match="impl 01"):
+        chats.send(wave, cid, "premature", by=None)
+    chats.impl(wave, "1", by=None)
+    chats.send(wave, cid, "ready", by=None)
+    assert fake_frontend()["panes"][chats.handle(wave, cid)]["typed"] == ["ready"]
+    assert [e["name"] for e in store.read_jsonl(wave / ".wavedev/events.jsonl")].count("plan.approved") == 1
+    with pytest.raises(WavedevError):
+        chats.impl(wave, "1", by=None)
+
+
+def test_stale_exit_after_reopen(wave):
+    cid = chats.start_chat(wave, "planner")["id"]
+    handles = wave / ".wavedev/local/handles.json"
+    env = {"WAVEDEV_CHAT": cid, "WAVEDEV_WAVE": str(wave),
+           "WAVEDEV_LAUNCH": store.read_json(handles)[cid].get("launch")}
+    chats.prune(wave, [cid], by=None)
+    chats.reopen(wave, cid)
+    pane = chats.handle(wave, cid)
+    chats.hook("fake", "exit", "", env)
+    assert chats.handle(wave, cid) == pane and chats.read(wave, cid)["status"] == "idle"
+    env["WAVEDEV_LAUNCH"] = store.read_json(handles)[cid]["launch"]
+    chats.hook("fake", "exit", "", env)
+    assert chats.handle(wave, cid) is None and chats.read(wave, cid)["status"] == "exited"
+
+
+@pytest.mark.parametrize("parent", [True, False])
+def test_launch_refuses_symlinked_script(wave, parent):
+    run = wave / ".wavedev/local/run"
+    outside = wave.parent / "outside"
+    outside.mkdir()
+    sentinel = outside / "planner.sh"
+    sentinel.write_text("untouched")
+    if parent:
+        run.symlink_to(outside, target_is_directory=True)
+    else:
+        run.mkdir()
+        (run / sentinel.name).symlink_to(sentinel)
+    with pytest.raises(WavedevError):
+        chats.start_chat(wave, "planner")
+    assert sentinel.read_text() == "untouched" and list(outside.iterdir()) == [sentinel]
+
+
+def test_mismatched_harness_cannot_close_chat(wave):
+    cid = chats.start_chat(wave, "planner")["id"]
+    local = wave / ".wavedev/local"
+    env = {"WAVEDEV_CHAT": cid, "WAVEDEV_WAVE": str(wave),
+           "WAVEDEV_LAUNCH": store.read_json(local / "handles.json")[cid].get("launch")}
+    chats.hook("claude", "exit", "", env)
+    assert chats.handle(wave, cid) and chats.read(wave, cid)["status"] == "working"
+    assert "claude" in (local / "hook-errors.log").read_text()
+
+
+def test_opaque_pid_handle_uses_owning_frontend(wave, monkeypatch, fake_frontend):
+    cid = chats.start_chat(wave, "manager")["id"]
+    old = chats.handle(wave, cid)
+    chats.prune(wave, [cid], by=None)
+    pane = "pid:custom"
+    state = fake_frontend()
+    state["panes"][pane] = state["panes"].pop(old) | {"alive": True}
+    Path(os.environ["FAKE_FRONTEND"]).write_text(json.dumps(state))
+    monkeypatch.setenv("FAKE_PANE", pane)
+    assert "pid" not in chats.open_argv(wave, cid)
+    assert chats.layout(wave, "tabs", [cid]) == [cid]
+    monkeypatch.setenv("WAVEDEV_FRONTEND", "none")
+    chats.send(wave, cid, "hello", by=None)
+    assert fake_frontend()["panes"][pane]["typed"] == ["hello"]

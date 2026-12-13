@@ -165,11 +165,10 @@ commit:
 ```
 
 - A trigger fires on the matching event once **every** listed guide that isn't dropped has reached that state. It is removed inside the wave lock before spawning. If *all* listed guides are dropped, the trigger is cancelled without firing.
-- Multi-guide "every listed guide has reached that state" applies to stateful events (`guide.done`, `plan.approved`, `review.done`); transient events (`chat.idle`, etc.) match a single guide/event directly.
+- Multi-guide "every listed guide has reached that state" applies to stateful events (`guide.done`, `plan.approved`, `review.done`). Recheck these conditions on `change.recorded` for any listed guide, including a newly dropped one. Transient events (`chat.idle`, etc.) match a single guide/event directly.
 - It has either `run` (a wavedev command, spawned detached as `wavedev <args>`) or `sh` (a shell command). CLI: `wavedev when 03 done -- review 03` or `wavedev when 03 done --sh 'make deploy-staging'`.
 - `sh` triggers use the same runner as outbound handlers: `sh -c` in the wave `repo`, event JSON on stdin, `WAVEDEV_*` env, output in `local/triggers.log`, and a non-zero exit emits `trigger.failed`.
-- `sh` triggers run unattended, outside the harness's permission prompts and sandbox, so an `sh` trigger created by an agent (through the `when` tool) is stored with `"pending": true` and never fires until the user runs `wavedev triggers approve <id>`. `wavedev triggers approve` refuses to run when `WAVEDEV_CHAT` is set, so an agent cannot self-approve via shell. Its creation produces a notice showing the command and the approve line. `run` triggers, and `sh` triggers the user creates from the CLI, are active right away.
-- On approval, the trigger's condition is checked against the current state, and if it is already met the trigger fires at once, so an event that happened while it was pending isn't missed.
+- Agents can register only `run` triggers. Shell commands run unattended outside the harness sandbox, so `--sh` is for the human CLI only and is refused when `WAVEDEV_CHAT` is set. This environment check guards against accidental invocation, not a process that can change its environment. Triggers are active immediately; there is no approval step.
 
 ### 4.7 Review record: `.wavedev/reviews/R<n>.json`
 
@@ -187,7 +186,7 @@ commit:
 }
 ```
 
-- `review` refuses guides that are dropped or not yet `done` (so `versions` always captures each guide's `seen.done` SHA).
+- `review` skips dropped guides and refuses an empty remaining set or any remaining guide not yet `done` (so `versions` always captures each reviewed guide's `seen.done` SHA).
 - With `--route each`, when `findings()` finishes the review, each non-empty `## <id>` section is sent to that guide's worker (re-entering `impl` and resuming its chat if closed); `## unrelated` is left for the user or manager.
 - Use `wavedev send <guide> --findings R<n>` to send a saved guide section manually.
 
@@ -278,7 +277,7 @@ opus = ["anthropic"]
 gpt = ["openai", "openai-codex"]
 ```
 
-Handlers run in the wave's project repo outside the harness sandbox. Enable them only in trusted wave, directory, user, or environment configuration. They receive the event on stdin and `WAVEDEV_WAVE`, `WAVEDEV_REPO`, `WAVEDEV_EVENT`, `WAVEDEV_GUIDE`, and, for chat events, `WAVEDEV_CHAT` in the environment. The optional `{guide}` substitution is a two-digit guide ID or empty. Output goes to `.wavedev/local/handlers.log`.
+Handlers run in the wave's project repo outside the harness sandbox. Enable them only in trusted wave, directory, user, or environment configuration. Handlers and triggers receive the event on stdin and `WAVEDEV_WAVE`, `WAVEDEV_REPO`, `WAVEDEV_EVENT`, `WAVEDEV_GUIDE`, and, for chat events, `WAVEDEV_EVENT_CHAT` in the environment. Only `run` triggers created by a chat get `WAVEDEV_CHAT`, identifying the creator for role checks. The optional `{guide}` substitution is a two-digit guide ID or empty. Handler output goes to `.wavedev/local/handlers.log`.
 
 ## 6. Lifecycle
 
@@ -304,8 +303,8 @@ stateDiagram-v2
   - on `plan` → `impl`: if `isolation != "none"` (new worktree cwd) or `roles.plan != roles.impl`, wavedev respawns/resumes the chat in the new worktree with the `roles.impl` profile (or starts a new chat in `guide.chats` if the harness changes) and sets `chat.role = "impl"`.
 - When a `done` guide receives findings or a message (`send`), it transitions back to `impl` and resumes its chat if closed (except on `none` frontend).
 - Every command checks `status = "dropped"`:
-  - `start`, `impl`, `send` and `review` refuse a dropped guide
-  - triggers ignore it
+  - `start`, `impl` and `send` refuse a dropped guide
+  - triggers and reviews skip it
   - `status` hides it unless `--all` is given
 
 ### Done check (the `done` tool)
@@ -339,7 +338,7 @@ If the check fails, the tool returns the reasons to the agent and nothing change
 | `change.recorded` | core | change id, kind |
 | `message.sent`, `findings.sent`, `guide_update.sent` | core | |
 | `review.started`, `review.done` | core | counts per section |
-| `commit.claimed`, `trigger.pending`, `trigger.fired`, `trigger.failed` | core | |
+| `commit.claimed`, `trigger.fired`, `trigger.failed` | core | |
 | `<harness>.<Native>` | adapter, optional | raw payload |
 
 `emit()` does the following, in order and under the wave lock:
@@ -450,7 +449,7 @@ There is one implementation (`core/tools.py`), with three ways to reach it: MCP 
 | `record_change(kind, guides, why, question?, split_from?, merged_into?)` | ✓ | ✓ | | |
 | `why(change, text)` | ✓ | ✓ | | |
 | `set(guide, key, value)`: per-guide setting (`guides/NN.json` `overrides`), history kept | ✓ | ✓ | | |
-| `when(guides, event, run? \| sh?)`, `triggers`, `cancel_trigger` | ✓ | ✓ | | |
+| `when(guides, event, run)`, `triggers`, `cancel_trigger` | ✓ | ✓ | | |
 | `commit_propose(guide)`, `commit(guide, paths, message)`, `commits(guide, add/remove)` | ✓ | ✓ | | |
 | `report(text)`: shape checked (guide from `WAVEDEV_CHAT`) | | | ✓ | |
 | `done()`: runs the done check (guide from `WAVEDEV_CHAT`) | | | ✓ | |
@@ -458,8 +457,9 @@ There is one implementation (`core/tools.py`), with three ways to reach it: MCP 
 
 Notes:
 - **Target resolution:** `target` accepts either a chat ID (`03-a`, `planner`, `R1`) or a guide ID (`03`, resolved to that guide's latest chat).
-- **`status` extras:** after guide rows, `status` lists missing change reasons, open reviews, pending `sh` triggers (with the `wavedev triggers approve <id>` hint), and chats waiting on a question (`kind`).
+- **`status` extras:** after guide rows, `status` lists missing change reasons, open reviews, and chats waiting on a question (`kind`).
 - **`wavedev doctor` (CLI only):** checks `git`, the configured frontend binary (skipped for `none`), the harness binary of every role's chat, and adapter-specific checks via an optional harness `doctor() -> list[str]` (Codex: wavedev hooks present in `~/.codex/hooks.json` and trusted in `config.toml` `hooks.state`; only trust presence is checked, not a stale hash). Prints one `FAIL <problem>: <fix>` line per problem and exits 1 if any.
+  - Only built-ins and user adapters in `~/.config/wavedev/adapters` are loaded. A project-only adapter is reported as `SKIP`, not a failure.
 - **`prune` and `reopen`:** `prune(chats?)` closes the specified chats (or idle/done worker chats when omitted), triggering transcript export; `reopen(target)` reopens a closed chat's pane/session.
 - **Recording an amend:** the planner edits guide files with its own edit tool, then calls `record_change`. That takes a version snapshot and writes the entry. An edit without a `record_change` call shows up as drift. Guides are free-form, so only reports and findings have their shape enforced.
 - **Dismissing an open form & plan-review safety:** `send` to a chat whose `status = waiting` with `question.kind = form` first sends `dismiss_keys()`, then the message (template `answer.md`). When `question.kind` is `plan` or `permission`, `send` refuses instead of dismissing/typing — preventing harnesses (notably `omp`) from auto-approving a proposed plan on an incoming message. Use `impl` to approve a plan, or respond directly in the worker's terminal.
@@ -518,7 +518,7 @@ Notes:
 ## 15. Open points (decide before building)
 
 - **O1: codex hooks.** Decided: `wavedev setup codex` writes the hooks once into `~/.codex/hooks.json`. They do nothing unless `WAVEDEV_CHAT` is set, and the user trusts them once in `/hooks`.
-- **O2:** Settled: YAML front matter with PyYAML (§4.1); `sh` triggers created by agents need the user's approval (§4.6).
+- **O2:** Settled: YAML front matter with PyYAML (§4.1); `sh` triggers are human-CLI only (§4.6).
 - **O3:** The **[verify]** cells in §8 were checked live in M5. M7 adds live checks for plan-review `send` refusal/safety and `[chats.<name>.config]` native config deep-merge (`omp.yml` e.g. `prewalk`, Claude `settings.json` + custom hooks).
 
 ## 16. Build order

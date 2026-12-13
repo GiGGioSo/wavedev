@@ -9,7 +9,7 @@ STATE = ("wave.json", "guides/*.json", "chats/*.json", "reviews/*.json", "trigge
 
 
 def check(path: Path, version) -> None:
-    if version not in range(CURRENT + 1):
+    if type(version) is not int or version not in range(CURRENT + 1):
         raise WavedevError(f"{path}: schema_version {version!r} is not supported "
                            f"(this wavedev reads up to {CURRENT}); upgrade wavedev")
 
@@ -17,10 +17,13 @@ def check(path: Path, version) -> None:
 def load(path: Path, data):
     """Return a state file's version-free payload, upgrading v0 in memory."""
     key = _WRAPPED.get(path.parts[-2:])
-    if not isinstance(data, dict) or (key and "schema_version" not in data):
-        return data
-    check(path, data.pop("schema_version", 0))
-    return data[key] if key else data
+    if isinstance(data, dict) and "schema_version" in data:
+        check(path, data.pop("schema_version"))
+        if key:
+            if key not in data:
+                raise WavedevError(f"{path}: missing {key}")
+            data = data[key]
+    return data
 
 
 def dump(path: Path, data) -> dict:
@@ -44,6 +47,10 @@ def migrate(wave: Path) -> int:
     with store.lock(wave):
         # Read and validate everything before the first write.
         files = [(path, store.read_json(path)) for pattern in STATE for path in sorted(root.glob(pattern))]
+        for path, data in files:
+            expected = list if path == root / "triggers.json" else dict
+            if not isinstance(data, expected):
+                raise WavedevError(f"{path}: expected {expected.__name__} payload")
         for path, data in files:
             store.write_json(path, data)
     return len(files)

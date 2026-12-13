@@ -59,7 +59,7 @@ def start(wave, gids, route, caller):
         for gid in dict.fromkeys(g.zfill(2) for g in gids):
             guide = guides.lookup(wave, gid)
             if guide.status == "dropped":
-                raise WavedevError(f"guide {gid} is dropped")
+                continue
             state = guides.load_state(wave, gid)
             sha = state["seen"]["done"]
             if state["phase"] != "done" or not sha:
@@ -67,6 +67,8 @@ def start(wave, gids, route, caller):
             states.append(state)
             versions[gid] = sha
             snapshots.append(_snapshot(wave, gid, sha))
+        if not states:
+            raise WavedevError("all review guides are dropped")
         directory = store.wavedev_dir(wave) / "reviews"
         directory.mkdir(exist_ok=True)
         n = max((int(p.stem[1:]) for p in directory.iterdir() if re.fullmatch(r"R[0-9]+", p.stem)), default=0) + 1

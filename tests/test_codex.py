@@ -168,6 +168,9 @@ def test_own_session_and_rollout_lookup(chat, tmp_path, monkeypatch):
     rollout = folder / f"rollout-2026-12-08T11-38-25-{session}.jsonl"
     rollout.touch()
     assert codex.transcript(chat, None) == rollout
-    recorded = tmp_path / "recorded.jsonl"
+    other = tmp_path / "recorded-other.jsonl"
+    other.touch()
+    assert codex.transcript(chat, str(other)) is None
+    recorded = tmp_path / f"recorded-{session}.jsonl"
     recorded.touch()
     assert codex.transcript(chat, str(recorded)) == recorded

@@ -76,7 +76,7 @@ def set_front_matter(path: Path, updates: dict) -> None:
     meta, _ = parse_front_matter(text)
     if any(meta.get(key) != value for key, value in updates.items()):
         raise WavedevError(f"{path}: cannot update front matter {sorted(updates)}")
-    path.write_bytes(text.encode("utf-8"))
+    store.replace_file(path, text.encode("utf-8"))
 
 
 def _guide_id(value) -> str:
@@ -227,10 +227,6 @@ def status_text(wave: Path, show_all: bool = False) -> str:
         review = store.read_json(path)
         if review["status"] == "open":
             lines.append(f"review open: {review['id']} {','.join(review['guides'])} (chat {review['chat']})")
-    for trigger in store.read_json(directory / "triggers.json", []):
-        if trigger.get("pending"):
-            lines.append(f"trigger pending: {trigger['id']} sh: {trigger['sh']} "
-                         f"(approve: wavedev triggers approve {trigger['id']})")
     for path in sorted((directory / "chats").glob("*.json")):
         chat = store.read_json(path)
         if chat["status"] == "waiting" and chat.get("question"):

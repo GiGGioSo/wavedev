@@ -111,3 +111,16 @@ def test_layout_orders_live_chats_and_requires_all_explicit_targets(wave, fake_f
         chats.layout(wave, "side", ["1", "3"])
     assert fake_frontend()["layouts"] == [
         {"mode": "tiled", "handles": [chats.handle(wave, cid) for cid in ordered]}]
+
+
+def test_dropped_worker_cannot_report_or_finish(wave):
+    (wave / "01_feature.md").write_text("---\nplan: false\ncode_changes: false\n---\n")
+    worker, = chats.start_guides(wave, ["01"], None)
+    report = {"text": "## Summary\nImplemented.\n## Checks\nVerified.\n"}
+    tools.call(wave, "report", report, worker)
+    tools.call(wave, "record_change", {"kind": "drop", "guides": ["01"], "why": "obsolete"}, None)
+    with pytest.raises(WavedevError):
+        tools.call(wave, "report", report, worker)
+    with pytest.raises(WavedevError):
+        tools.call(wave, "done", {}, worker)
+    assert guides.load_state(wave, "01")["phase"] == "impl"
