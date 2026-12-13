@@ -1,27 +1,23 @@
-# Subagents for implementing DESIGN.md. Launch omp from this directory.
-# Picks are the Artificial Analysis Pareto as of 2026-11-25: native-harness Coding
-# Agent Index, then Intelligence Index where the job is reading rather than editing.
-# Cursor models are unused. Grok 4.7 extra-high scores 41.6 at $15/task; GPT-6.2 Sol
-# medium scores 45.4 at $0.57. Composer has no current AA row.
-#
-# One step down from the previous efforts. Sol low (37.2) and Opus high
-# (intelligence 51.8 vs 57.5 at extra-high) are cliffs, so those stay put.
-# Coding index / cost / time:
-#   Opus 5.5 extra-high   intelligence 57.5 at $6.05, 16m (max was 59.1 at $10.04, 25m)
-#   Astra medium          49.1   $1.20   12m   high is 52.3 at $2.37
-#   Astra high            52.3   $2.37   16m   extra-high is 53.1 at $3.20
-#   Sol medium            45.4   $0.57    8m   high is 47.5 at $0.76
+# Project omp config for wavedev (Option A: Balanced Pareto, no Fable).
+# Benchmarked 2026-12-13 (Artificial Analysis CAI v2.1 + Intelligence Index).
+# Spreads load across openai-codex and anthropic with cross-lab review and fallbacks:
+#   Parent (default/plan/slow): Anthropic (94% cache hit rate on multi-turn orchestration)
+#   wd_impl:     GPT-6.3 Astra medium  (CAI 50, TB 4.1 63, $1.05/task, 8.1m, 2.9s TTFT)
+#   wd_scout:    GPT-6.2 Sol medium    (Intel 52, $0.41/task, 3.6s TTFT)
+#   wd_mech:     Claude Sonnet 5.5 med (139 tok/s, 4.7s TTFT, $0.78/task)
+#   wd_review:   Claude Opus 5.5 xhigh (Intel 58, cross-lab from wd_impl; runs once/milestone)
+#   wd_security: GPT-6.3 Astra high    (Intel 61, TB 4.1 67, $2.15/task, cross-lab from wd_review)
 modelRoles:
-  # Implementation. Bulk of the tokens.
-  wd_impl: openai-codex/gpt-6.2-astra:medium
-  # Read-only exploration.
+  default: anthropic/claude-opus-5-5:medium
+  plan: anthropic/claude-opus-5-5:high
+  slow: anthropic/claude-opus-5-5:high
+  smol: openai-codex/gpt-6.2-sol:medium
+  commit: openai-codex/gpt-6-luna:low
+  wd_impl: openai-codex/gpt-6.3-astra:medium
   wd_scout: openai-codex/gpt-6.2-sol:medium
-  # Mechanical edits. Already at medium; low loses 8 coding points.
-  wd_mech: openai-codex/gpt-6.2-sol:medium
-  # Correctness review. Opus extra-high, not max.
+  wd_mech: anthropic/claude-sonnet-5-5:medium
   wd_review: anthropic/claude-opus-5-5:xhigh
-  # Security pass, other lab.
-  wd_security: openai-codex/gpt-6.2-astra:high
+  wd_security: openai-codex/gpt-6.3-astra:high
 
 task:
   agentModelOverrides:
@@ -30,7 +26,7 @@ task:
     sonic: "@wd_mech"
     reviewer: "@wd_review"
     security-reviewer: "@wd_security"
-  # off: a handoff would follow the global smol role (Sonnet 5.5 low).
+  # off: avoid mid-edit handoffs to a weaker model on lock/git-sensitive slices.
   agentPrewalk:
     task: "off"
     scout: "off"
@@ -39,15 +35,19 @@ task:
     security-reviewer: "off"
 
 retry:
-  # One cheaper peer on the same set. No Fable, no Grok.
   fallbackChains:
     wd_impl:
+      - anthropic/claude-opus-5-5:medium
       - openai-codex/gpt-6.2-sol:high
     wd_scout:
+      - anthropic/claude-sonnet-5-5:medium
       - openai-codex/gpt-6.2-sol:low
     wd_mech:
-      - openai-codex/gpt-6.2-sol:low
+      - openai-codex/gpt-6.2-sol:medium
+      - anthropic/claude-haiku-5-5:high
     wd_review:
-      - openai-codex/gpt-6.2-astra:high
+      - openai-codex/gpt-6.3-astra:high
+      - anthropic/claude-opus-5-5:high
     wd_security:
-      - openai-codex/gpt-6.2-sol:high
+      - anthropic/claude-opus-5-5:xhigh
+      - openai-codex/gpt-6.3-astra:medium
