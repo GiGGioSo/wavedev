@@ -60,7 +60,7 @@ Adapters are loaded from built-ins first, then from `~/.config/wavedev/adapters/
     config.toml                # wave config layer
     wave.json                  # {id, created, repo, planner: chat id, manager: chat id}
     guides/01.json             # guide state (§4.2)
-    chats/01-a.json            # chat records (§4.3); IDs: <guide>-<letter>, planner, manager, R1, ask-<n>
+    chats/01-a.json            # chat records (§4.3); IDs: <guide>-<letter>, planner, manager, R1 (`ask` forks get no record)
     reviews/R1.json, R1.diff   # review records (§4.7)
     plans/01.md                # captured approved plan
     patches/01.patch           # written at done when the guide has commits turned off
@@ -361,7 +361,9 @@ def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
     Returns Launch(argv, env, files). The adapter wires in its own hooks (to `wavedev hook <NAME> <native>`)
     and the chat's tools (`chat.tools`, served by `chat.mcp_argv`), deep-merging `chat.settings.get("config", {})`
     into native harness config (preserving wavedev hooks). For mode="resume" with chat.phase == "impl",
-    the adapter leaves plan mode itself."""
+    the adapter leaves plan mode itself. mode="ask" returns a one-shot, read-only, forked query of
+    `chat.session` whose stdout is the answer, with no wavedev hooks or tools; core writes `files` to a
+    private temp dir and substitutes `{files}` in argv."""
 
 def own_session(env: Mapping) -> str | None:
     """The session id of the chat running this process (for `up`): claude `CLAUDE_CODE_SESSION_ID` (checked),
@@ -399,11 +401,13 @@ Hooks reach wavedev through `wavedev hook <harness> <native>`, with the payload 
 | plan.proposed/approved | `PreToolUse`/`PostToolUse(ExitPlanMode)`; plan = `tool_input.plan` | none: codex 0.166 hooks report `permission_mode` from the approval policy, never plan mode (checked in source), so plan → impl only via `wavedev impl` | plan review requested/resolved; plan text (checked live) |
 | question | `PreToolUse(AskUserQuestion)` input; `Notification` for permissions | `PermissionRequest` (question in `tool_input.description`); forms = `PreToolUse(request_user_input)`, only when the codex `default_mode_request_user_input` feature is on; Escape emits `Interrupt` → `chat.idle` (checked live) | `ask` tool arguments (checked live) |
 | file.edited | `PostToolUse(Edit\|Write\|MultiEdit\|NotebookEdit)` | `PostToolUse(apply_patch)`, paths parsed from `tool_input.command` (checked live) | `tool_execution_end` for edit/write (checked live) |
-| ask | `-p --resume --fork-session` | `exec fork --ephemeral`, read-only | `-p --fork`, read-only tools |
+| ask (checked live: claude 2.1.311, codex 0.166.0, omp 19.6.0) | `-p --resume <session> --fork-session --no-session-persistence --tools Read,Grep,Glob --allowedTools Read,Grep,Glob --permission-mode dontAsk --strict-mcp-config`; `--settings` = profile `config` minus `hooks`/`mcpServers`, plus `disableAllHooks: true` | `exec fork --ephemeral --ignore-user-config --disable apps --skip-git-repo-check -c sandbox_mode="read-only" -c approval_policy="never" -- <session> <prompt>`; drops the user's `~/.codex` MCP servers, plugins and hooks, so the profile `config` (minus `mcp_servers`) is the whole codex config; answer not checked live (codex auth expired) | omp 19.6.0 has no `--fork`: the session file is copied to a temp `--session-dir` and run as `-p --resume <copy> --no-tools --tools read,grep,glob` (a live omp holding the session makes the copy save to a new file; the original is never written) |
 | forms off | `--disallowedTools AskUserQuestion` | `-c tools.experimental_request_user_input.enabled=false` (checked in source) | per-launch `ask.enabled = false` overlay, keeping the user's other tools (checked live) |
 | transcript | `transcript_path` from hooks | `transcript_path` from hooks | session file |
 
 Folder trust (checked): Claude 2.1.311 trusts a new folder under an already-trusted folder without asking. Worktrees under `<repo>/.wavedev-worktrees/` therefore inherit the repo's trust. Codex reads hooks for a linked worktree from the main checkout's project layer.
+
+**`ask` (core):** `ask(target, question)` resolves the target chat and requires its `session` (a chat that never started fails in the harness, e.g. claude "No conversation found"). It uses the `roles.ask` chat profile when its harness matches the target's, else the target's own profile (a fork cannot change harness). The `ask.md` template wraps the question (a profile `prompt` never replaces it). Codex chats register the wavedev MCP server with `tool_timeout_sec = 3600` so a long fork is not cut off at codex's 60s default. The fork runs in the target's `cwd` outside the wave lock, with every `WAVEDEV_*` variable removed and without profile `args`; it creates no chat record, event or handle, and the target's live session is never written. The omp extension registers the tool as `wavedev_ask`, since omp's built-in question tool is `ask`.
 
 ## 9. Frontend adapter interface
 

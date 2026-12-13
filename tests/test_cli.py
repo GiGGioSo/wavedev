@@ -78,6 +78,20 @@ def test_plan_existing_wave_cannot_override_config(wave):
     assert store.read_json(wave / ".wavedev/wave.json")["planner"] == "planner"
 
 
+def test_ask_joins_question_and_enforces_worker_role(wave, monkeypatch, capsys):
+    (wave / "01_task.md").touch()
+    prefix = ["--wave", str(wave)]
+    assert cli.main([*prefix, "start", "1"]) == 0
+    capsys.readouterr()
+    args = [*prefix, "ask", "1", "What", "changed?"]
+    assert cli.main(args) == 0
+    assert "What changed?" in json.loads(capsys.readouterr().out)["prompt"]
+    monkeypatch.setenv("WAVEDEV_CHAT", guides.load_state(wave, "01")["chats"][0])
+    assert cli.main(args) == 1
+    error = capsys.readouterr()
+    assert not error.out and error.err.startswith("wavedev:") and "cannot call ask" in error.err
+
+
 def test_cli_worker_lifecycle(wave, fake_frontend, capsys):
     def run(*args):
         return cli.main(["--wave", str(wave), *args])

@@ -49,6 +49,51 @@ def test_hooks_transition_plan_and_route_answer(wave, fake_frontend):
     assert pane["typed"][-1] != "choice $2"
 
 
+@pytest.mark.parametrize("harness", ["fake", "other"])
+def test_ask_uses_compatible_profile_without_touching_live_chat(wave, monkeypatch, harness):
+    (wave / "01_feature.md").touch()
+    cid, = chats.start_guides(wave, ["1"], by=None)
+    record = chats.read(wave, cid)
+    root = wave / ".wavedev"
+    with (root / "config.toml").open("a") as config:
+        config.write(f'''
+[profiles.default.roles]
+ask = "query"
+[chats.query]
+harness = "{harness}"
+model = "query-model"
+args = ["--interactive"]
+prompt = "replaced role template"
+env = {{PROFILE_ENV = "query", WAVEDEV_CHAT = "forbidden"}}
+''')
+    monkeypatch.setenv("WAVEDEV_WAVE", str(wave))
+    monkeypatch.delenv("PROFILE_ENV", raising=False)
+    paths = [root / "events.jsonl", root / "local/handles.json", *root.glob("chats/*.json")]
+    before = {path: path.read_bytes() for path in paths}
+    question = "What about '$x' and $(whoami)?"
+    answer = json.loads(chats.ask(wave, "1", question))
+    assert question in answer["prompt"] and cid in answer["prompt"]
+    assert answer["session"] == record["session"] and answer["cwd"] == record["cwd"]
+    assert answer["wave_env"] == [] and answer["unlocked"]
+    expected = ("query-model", "query") if harness == "fake" else (record["model"], None)
+    assert (answer["model"], answer["profile_env"]) == expected
+    assert all(path.read_bytes() == data for path, data in before.items())
+    assert list(root.glob("chats/*.json")) == [root / f"chats/{cid}.json"]
+    assert not list((root / "local/run").glob("ask-*"))
+
+
+def test_ask_rejects_missing_session_and_failed_or_empty_fork(wave):
+    record = chats.start_chat(wave, "manager")
+    with pytest.raises(WavedevError, match="fork failed"):
+        chats.ask(wave, "manager", "FAIL_ASK")
+    with pytest.raises(WavedevError, match="no answer"):
+        chats.ask(wave, "manager", "EMPTY_ASK")
+    assert not list((wave / ".wavedev/local/run").glob("ask-*"))
+    store.write_json(wave / ".wavedev/chats/manager.json", record | {"session": None})
+    with pytest.raises(WavedevError, match="manager has no session"):
+        chats.ask(wave, "manager", "Ready?")
+
+
 @pytest.mark.parametrize("kind", ["plan", "permission", "unknown"])
 def test_send_never_confirms_a_waiting_prompt(wave, fake_frontend, kind):
     (wave / "01_feature.md").touch()

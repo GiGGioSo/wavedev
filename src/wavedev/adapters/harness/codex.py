@@ -12,7 +12,7 @@ from wavedev.core.chats import Chat, Launch
 from wavedev.core.config import deep_merge
 
 NAME = "codex"
-CAPS = {"question_forms", "mcp"}
+CAPS = {"ask", "question_forms", "mcp"}
 _MATCHERS = {"SessionStart": None, "UserPromptSubmit": None, "Stop": None, "Interrupt": None, "PermissionRequest": None,
              "PreToolUse": "^request_user_input$", "PostToolUse": "^(request_user_input|apply_patch)$"}
 
@@ -91,7 +91,28 @@ def _overrides(config: dict, prefix: str = ""):
             yield path, value
 
 
+def _config_args(user, overrides):
+    for key, value in _overrides(deep_merge(user, overrides)):
+        yield "-c"
+        yield f"{key}={json.dumps(value, ensure_ascii=False)}"
+
+
 def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
+    if mode == "ask":
+        if not chat.session:
+            raise WavedevError(f"no Codex session for chat {chat.id}")
+        model, _, effort = chat.model.partition(":")
+        user = deep_merge(chat.settings.get("config", {}), {})
+        user.pop("mcp_servers", None)
+        overrides = {"sandbox_mode": "read-only", "approval_policy": "never"}
+        if effort:
+            overrides["model_reasoning_effort"] = effort
+        argv = [NAME, "exec", "fork", "--ephemeral", "--ignore-user-config", "--disable", "apps",
+                "--skip-git-repo-check", "-m", model, *_config_args(user, overrides), "--", chat.session]
+        if prompt is not None:
+            argv.append(prompt)
+        return Launch(argv)
+
     argv = [NAME]
     if mode == "resume" and chat.session:
         argv += ["resume", chat.session]
@@ -100,7 +121,9 @@ def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
     model, _, effort = chat.model.partition(":")
     # Hooks must inherit this chat's environment, not that of a shared server.
     argv += ["--no-daemon", "-m", model]
-    overrides = {"mcp_servers": {"wavedev": {"command": chat.mcp_argv[0], "args": chat.mcp_argv[1:]}}}
+    # ask forks can outlast codex's 60s default MCP tool timeout.
+    overrides = {"mcp_servers": {"wavedev": {"command": chat.mcp_argv[0], "args": chat.mcp_argv[1:],
+                                             "tool_timeout_sec": 3600}}}
     if effort:
         overrides["model_reasoning_effort"] = effort
     if chat.settings.get("question_forms") is False:
@@ -109,8 +132,7 @@ def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
     if isinstance(user.get("mcp_servers"), dict):
         # The wavedev server entry is wiring; a user env there could inject WAVEDEV_* config.
         user["mcp_servers"] = {k: v for k, v in user["mcp_servers"].items() if k != "wavedev"}
-    for key, value in _overrides(deep_merge(user, overrides)):
-        argv += ["-c", f"{key}={json.dumps(value, ensure_ascii=False)}"]
+    argv.extend(_config_args(user, overrides))
     for directory in chat.add_dirs:
         argv += ["--add-dir", directory]
     if prompt is not None:

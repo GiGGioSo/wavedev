@@ -37,7 +37,7 @@ def test_launch(chat, mode):
     assert argv[-2:] == ["--", "--not-a-flag"]
     opts = tomllib.loads("\n".join(argv[i + 1] for i, flag in enumerate(argv) if flag == "-c"))
     assert opts["model_reasoning_effort"] == "low"
-    assert opts["mcp_servers"]["wavedev"] == {"command": chat.mcp_argv[0], "args": chat.mcp_argv[1:]}
+    assert opts["mcp_servers"]["wavedev"] == {"command": chat.mcp_argv[0], "args": chat.mcp_argv[1:], "tool_timeout_sec": 3600}
     assert opts["features"] == {"nested-key": True}
     if mode == "resume":
         assert opts["tools"]["experimental_request_user_input"] == {"enabled": False}
@@ -45,10 +45,24 @@ def test_launch(chat, mode):
         assert "tools" not in opts
 
 
-@pytest.mark.parametrize("mode", ["resume", "ask"])
-def test_invalid_launch(chat, mode):
+def test_ask(chat):
+    chat.session = "original-session"
+    chat.settings["config"] = {"sandbox_mode": "danger-full-access", "approval_policy": "on-request",
+                               "mcp_servers": {"other": {"command": "external"}}, "features": {"nested-key": True}}
+    argv = codex.launch(chat, "ask", "--question").argv
+    assert argv[:7] == ["codex", "exec", "fork", "--ephemeral", "--ignore-user-config", "--disable", "apps"]
+    assert "--add-dir" not in argv and argv[-3:] == ["--", chat.session, "--question"]
+    opts = tomllib.loads("\n".join(argv[i + 1] for i, flag in enumerate(argv) if flag == "-c"))
+    assert opts["sandbox_mode"] == "read-only" and opts["approval_policy"] == "never"
+    assert "mcp_servers" not in opts and opts["features"] == {"nested-key": True}
+    assert opts["model_reasoning_effort"] == "low"
+
+
+def test_missing_session(chat):
     with pytest.raises(ValueError):
-        codex.launch(chat, mode, None)
+        codex.launch(chat, "resume", None)
+    with pytest.raises(WavedevError):
+        codex.launch(chat, "ask", "question")
 
 
 @pytest.mark.parametrize("config", [False, {"mcp_servers.wavedev": {}}, {"features": {"bad=key": 1}}])

@@ -104,6 +104,9 @@ def main(argv=None) -> int:
     layout = command("layout", "arrange live chats")
     layout.add_argument("mode", choices=chats.LAYOUTS)
     layout.add_argument("chats", nargs="*")
+    ask = command("ask", "ask a question in a read-only fork of a chat")
+    ask.add_argument("target")
+    ask.add_argument("question", nargs="+")
     send = command("send", "send a message to a chat")
     send.add_argument("--findings", metavar="REVIEW", default=argparse.SUPPRESS)
     send.add_argument("target")
@@ -191,6 +194,8 @@ def main(argv=None) -> int:
                 caller = None
                 if name in ("send", "why") and "text" in params:
                     params["text"] = " ".join(params["text"])
+                if name == "ask":
+                    params["question"] = " ".join(params["question"])
                 if name in ("prune", "layout") and not params["chats"]:
                     del params["chats"]
                 if name == "when":
@@ -204,7 +209,7 @@ def main(argv=None) -> int:
                     if len(condition) < 2:
                         raise WavedevError("when requires at least one guide and an event")
                     params["guides"], params["event"] = condition[:-1], condition[-1]
-                if name in ("when", "set", "record_change"):
+                if name in ("ask", "when", "set", "record_change"):
                     caller = os.environ.get("WAVEDEV_CHAT") or None
                 print(tools.call(path, name, params, caller=caller))
     except (WavedevError, OSError, ValueError) as exc:

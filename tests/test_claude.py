@@ -58,6 +58,26 @@ def test_start(chat):
     assert servers == {"wavedev": {"command": chat.mcp_argv[0], "args": chat.mcp_argv[1:]}}
 
 
+def test_ask(chat):
+    chat.settings["config"] = {"env": {"NAME": "value"}, "mcpServers": {"other": {"command": "external"}},
+                               "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "touch x"}]}]},
+                               "disableAllHooks": False}
+    launch = claude.launch(chat, "ask", "--question")
+    argv = launch.argv
+    assert argv[:4] == ["claude", "-p", "--resume", chat.session]
+    assert {"--fork-session", "--no-session-persistence", "--strict-mcp-config"} <= set(argv)
+    assert argv[argv.index("--tools") + 1] == argv[argv.index("--allowedTools") + 1] == "Read,Grep,Glob"
+    assert argv[argv.index("--permission-mode") + 1] == "dontAsk"
+    assert "--mcp-config" not in argv and argv[-2:] == ["--", "--question"]
+    assert json.loads(launch.files["settings.json"]) == {"env": {"NAME": "value"}, "disableAllHooks": True}
+
+
+def test_ask_requires_session(chat):
+    chat.session = None
+    with pytest.raises(WavedevError):
+        claude.launch(chat, "ask", "question")
+
+
 @pytest.mark.parametrize(("phase", "permission"), [("plan", "plan"), ("impl", "default")])
 def test_resume(chat, phase, permission):
     chat.phase = phase

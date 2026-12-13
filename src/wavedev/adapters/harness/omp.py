@@ -4,29 +4,42 @@ from collections.abc import Mapping
 from importlib.resources import files
 from pathlib import Path
 
+from wavedev.core import WavedevError
 from wavedev.core.chats import Chat, Launch
 from wavedev.core.config import deep_merge
 
 NAME = "omp"
-CAPS = {"plan_mode", "question_forms", "plan_capture"}
+CAPS = {"ask", "plan_mode", "question_forms", "plan_capture"}
 
 
 def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
-    if mode not in ("start", "resume") or (mode == "resume" and not chat.session):
+    if mode not in ("start", "resume", "ask") or (mode == "resume" and not chat.session):
         raise ValueError(f"cannot {mode} omp chat with session {chat.session!r}")
-    extension = files("wavedev") / "data" / "omp" / "wavedev.ts"
     model, _, effort = chat.model.partition(":")
-    plan = chat.role == "plan" and (mode == "start" or chat.phase == "plan")
-    config = {"autoResume": False, "plan": {"defaultOnStartup": plan}}
-    if plan:
-        config["plan"]["enabled"] = True
-    elif chat.phase == "impl":
-        config["plan"]["enabled"] = False
+    config = {"autoResume": False}
+    env = {}
+    launch_files = {}
+    plan = chat.role == "plan" and (mode == "start" or (mode == "resume" and chat.phase == "plan"))
+    if mode == "ask":
+        path = transcript(chat, chat.transcript_path)
+        if not path or not path.is_file():
+            raise WavedevError(f"no omp session file for chat {chat.id}")
+        launch_files["session.jsonl"] = path.read_text(encoding="utf-8")
+        argv = [NAME, "-p", "--resume", "{files}/session.jsonl", "--session-dir", "{files}",
+                "--config", "{files}/omp.yml", "--no-tools", "--tools", "read,grep,glob", "--no-title", "--model", model]
+    else:
+        extension = files("wavedev") / "data" / "omp" / "wavedev.ts"
+        argv = [NAME, "-e", str(extension), "--config", "{files}/omp.yml", "--model", model]
+        env["WAVEDEV_ARGV"] = json.dumps(chat.hook_argv[:-2])
+        config["plan"] = {"defaultOnStartup": plan}
+        if plan:
+            config["plan"]["enabled"] = True
+        elif chat.phase == "impl":
+            config["plan"]["enabled"] = False
     providers = chat.harness_settings.get("providers", {})
     family = max((key for key in providers if model.startswith(key)), key=len, default=None)
     if family:
         config["modelProviderOrder"] = providers[family]
-    argv = [NAME, "-e", str(extension), "--config", "{files}/omp.yml", "--model", model]
     if effort:
         argv += ["--thinking", effort]
     if plan:
@@ -35,12 +48,13 @@ def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
         argv += ["--resume", chat.transcript_path or chat.session]
     for directory in chat.add_dirs:
         argv += ["--add-dir", directory]
-    if chat.settings.get("question_forms") is False:
+    if mode != "ask" and chat.settings.get("question_forms") is False:
         config["ask"] = {"enabled": False}
     if prompt is not None:
         argv += ["--", prompt]
     config = deep_merge(chat.settings.get("config", {}), config)
-    return Launch(argv, {"WAVEDEV_ARGV": json.dumps(chat.hook_argv[:-2])}, {"omp.yml": json.dumps(config, allow_nan=False)})
+    launch_files["omp.yml"] = json.dumps(config, allow_nan=False)
+    return Launch(argv, env, launch_files)
 
 
 def translate(native: str, payload: dict, chat: Chat) -> list[dict]:

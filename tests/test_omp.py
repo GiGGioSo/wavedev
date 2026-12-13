@@ -4,6 +4,7 @@ from importlib.resources import files
 import pytest
 
 from wavedev.adapters.harness import omp
+from wavedev.core import WavedevError
 from wavedev.core.chats import Chat
 
 
@@ -51,10 +52,29 @@ def test_resume(chat, local):
     assert config["plan"]["custom"] == 1 and not config["plan"]["defaultOnStartup"]
 
 
-def test_invalid_modes(chat):
+def test_ask(chat):
+    source = chat.cwd / "original session.jsonl"
+    source.write_text('{"type":"session","id":"original"}\n')
+    chat.transcript_path = str(source)
+    chat.settings["config"] = {"autoResume": True, "prewalk": True}
+    launch = omp.launch(chat, "ask", "--question")
+    argv = launch.argv
+    assert argv[:6] == ["omp", "-p", "--resume", "{files}/session.jsonl", "--session-dir", "{files}"]
+    assert launch.files["session.jsonl"] == source.read_text()
+    assert "--no-tools" in argv and argv[argv.index("--tools") + 1] == "read,grep,glob"
+    assert "-e" not in argv and "WAVEDEV_ARGV" not in launch.env
+    assert argv[-2:] == ["--", "--question"]
+    config = json.loads(launch.files["omp.yml"])
+    assert config["prewalk"] and not config["autoResume"]
+    assert config["modelProviderOrder"] == ["openai", "openai-codex"]
+
+
+def test_missing_session(chat):
     with pytest.raises(ValueError):
         omp.launch(chat, "resume", None)
-    with pytest.raises(ValueError):
+    chat.session = "original-session"
+    chat.transcript_path = str(chat.cwd / "missing.jsonl")
+    with pytest.raises(WavedevError):
         omp.launch(chat, "ask", "question")
 
 

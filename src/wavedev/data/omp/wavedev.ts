@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 
 export default function (pi: ExtensionAPI) {
@@ -9,21 +9,38 @@ export default function (pi: ExtensionAPI) {
             input: JSON.stringify(input), encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
         });
         if (result.error) throw result.error;
-        if (result.status !== 0) {
-            const error = result.stdout && JSON.parse(result.stdout).error;
-            throw new Error(error || result.stderr || `wavedev exited ${result.status}`);
+        return output(result.status, result.stdout, result.stderr);
+    }
+    function output(status: number | null, stdout: string, stderr: string) {
+        if (status !== 0) {
+            const error = stdout && JSON.parse(stdout).error;
+            throw new Error(error || stderr || `wavedev exited ${status}`);
         }
-        return result.stdout;
+        return stdout;
+    }
+    async function runTool(name: string, input: unknown) {
+        const child = spawn(command, [...prefix, "tool", name, "--json"]);
+        let stdout = "", stderr = "";
+        const {promise, resolve, reject} = Promise.withResolvers<number | null>();
+        child.once("error", reject);
+        child.once("close", resolve);
+        child.stdout.setEncoding("utf8").on("data", chunk => stdout += chunk);
+        child.stderr.setEncoding("utf8").on("data", chunk => stderr += chunk);
+        child.stdin.once("error", reject);
+        child.stdin.end(JSON.stringify(input));
+        return JSON.parse(output(await promise, stdout, stderr));
     }
     const schemas = JSON.parse(run(["tool", "--list"]));
-    const names = new Set(schemas.map((s: {name: string}) => s.name));
+    const names = new Set<string>();
     let main = false;
-    for (const {name, description, inputSchema} of schemas) {
+    for (const {name: tool, description, inputSchema} of schemas) {
+        const name = tool === "ask" ? "wavedev_ask" : tool;
+        names.add(name);
         pi.registerTool({
             name, label: name, description, parameters: pi.typebox.Type.Unsafe(inputSchema), loadMode: "essential",
             async execute(_id, args) {
                 if (!main) throw new Error("Wave tools belong to the parent chat");
-                const result = JSON.parse(run(["tool", name, "--json"], args));
+                const result = await runTool(tool, args);
                 if (!result.ok) throw new Error(result.error);
                 return {content: [{type: "text", text: result.text}], details: {}};
             },

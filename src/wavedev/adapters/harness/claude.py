@@ -7,7 +7,7 @@ from wavedev.core.chats import Chat, Launch
 from wavedev.core.config import deep_merge
 
 NAME = "claude"
-CAPS = {"preset_session", "plan_mode", "question_forms", "mcp"}
+CAPS = {"preset_session", "ask", "plan_mode", "question_forms", "mcp"}
 _EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 _PRE = "AskUserQuestion|ExitPlanMode"
 _MATCHERS = {"SessionStart": None, "UserPromptSubmit": None, "Stop": None, "Notification": None,
@@ -15,6 +15,26 @@ _MATCHERS = {"SessionStart": None, "UserPromptSubmit": None, "Stop": None, "Noti
 
 
 def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
+    if mode == "ask":
+        if not chat.session:
+            raise WavedevError(f"no Claude session for chat {chat.id}")
+        model, _, effort = chat.model.partition(":")
+        argv = [NAME, "-p", "--resume", chat.session, "--fork-session", "--no-session-persistence", "--model", model]
+        if effort:
+            argv += ["--effort", effort]
+        argv += ["--tools", "Read,Grep,Glob", "--allowedTools", "Read,Grep,Glob",
+                 "--permission-mode", "dontAsk", "--strict-mcp-config"]
+        settings = deep_merge(chat.settings.get("config", {}), {"disableAllHooks": True})
+        settings.pop("mcpServers", None)
+        settings.pop("hooks", None)
+        argv += ["--settings", "{files}/settings.json"]
+        files = {"settings.json": json.dumps(settings, allow_nan=False)}
+        for directory in chat.add_dirs:
+            argv += ["--add-dir", directory]
+        if prompt is not None:
+            argv += ["--", prompt]
+        return Launch(argv, files=files)
+
     if mode not in ("start", "resume"):
         raise ValueError(f"unsupported Claude launch mode: {mode}")
     if not chat.session:

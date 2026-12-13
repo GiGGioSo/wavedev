@@ -14,6 +14,8 @@ _TOOLS = {
     "peek": ("Read the last lines of a chat screen.", {"target": _STRING}, {"lines": _COUNT}),
     "events": ("Read recent events, or page forward after a sequence number.", {}, {"since": _COUNT, "limit": _COUNT}),
     "question": ("Read the current question or screen for a chat.", {"target": _STRING}, {}),
+    "ask": ("Ask a chat a question in a read-only fork of its session; its live chat is untouched.",
+            {"target": _STRING, "question": _STRING}, {}),
     "send": ("Send text, review findings, or a guide update to a chat or guide.", {"target": _STRING},
              {"text": _STRING, "findings": _STRING, "guide_update": {"type": "boolean"}}),
     "record_change": ("Record an amend, add, split, merge, drop or index change.",
@@ -146,6 +148,8 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
             return json.dumps(rows)
         case "question":
             return json.dumps(chats.question(wave, args["target"]))
+        case "ask":
+            return chats.ask(wave, args["target"], args["question"])
         case "send":
             if "findings" in args:
                 if "text" in args or args.get("guide_update"):

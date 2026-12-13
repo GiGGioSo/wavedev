@@ -9,10 +9,10 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from types import ModuleType
 from uuid import uuid4
 
@@ -128,6 +128,15 @@ def _context(wave, record, cfg, phase):
                 cfg.get("harness", {}).get(record["harness"], {}), _local(wave, cid).get("transcript_path"))
 
 
+def _write_files(files, contents):
+    for name, value in contents.items():
+        target = (files / name).resolve()
+        if not target.is_relative_to(files) or target == files:
+            raise WavedevError(f"invalid launch file name: {name}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(value, encoding="utf-8")
+
+
 def _script(chat, launch):
     run = store.wavedev_dir(chat.wave) / "local/run"
     files = run / chat.id
@@ -135,12 +144,7 @@ def _script(chat, launch):
     files.mkdir(exist_ok=True)
     settings = chat.settings
     extra = {k: prompts.content(chat.wave, v) for k, v in settings.get("files", {}).items()}
-    for name, value in (extra | launch.files).items():
-        target = (files / name).resolve()
-        if not target.is_relative_to(files) or target == files:
-            raise WavedevError(f"invalid launch file name: {name}")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(value, encoding="utf-8")
+    _write_files(files, extra | launch.files)
     env = settings.get("env", {}) | launch.env | {"WAVEDEV_WAVE": str(chat.wave), "WAVEDEV_CHAT": chat.id}
     lines = ["#!/bin/sh"]
     for key, value in env.items():
@@ -307,6 +311,48 @@ def _current(wave, target, active=False):
     cfg = guides.settings(wave, guide)
     phase = guides.load_state(wave, guide.id)["phase"] if guide else None
     return _context(wave, record, cfg, phase), cfg, record
+
+
+def ask(wave: Path, target: str, question: str) -> str:
+    with store.lock(wave):
+        chat, cfg, record = _current(wave, target)
+        if not chat.session:
+            raise WavedevError(f"chat {chat.id} has no session")
+        name = record["harness"]
+        harness = load_adapter("harness", name, cfg, wave)
+        if "ask" not in harness.CAPS:
+            raise WavedevError(f"{name} does not support ask")
+        profile = cfg["roles"]["ask"]
+        if profile not in cfg["chats"]:
+            raise WavedevError(f"unknown chat profile: {profile}")
+        if cfg["chats"][profile]["harness"] != name:
+            profile = chat.profile
+        settings = cfg["chats"][profile]
+        fork = replace(chat, role="ask", profile=profile, settings=settings, model=settings["model"], tools=[])
+        # A profile `prompt` replaces its own role's template, never the ask question.
+        prompt = prompts.render(wave, "ask", cfg, settings | {"prompt": ""}, {
+            "question": question, "chat": chat.id, "guide": chat.guide or "", "wave": wave})
+        launch = harness.launch(fork, "ask", prompt)
+
+    run = store.wavedev_dir(wave) / "local/run"
+    run.mkdir(mode=0o700, exist_ok=True)
+    with TemporaryDirectory(dir=run, prefix=f"ask-{chat.id}-") as files:
+        _write_files(Path(files), launch.files)
+        argv = [arg.replace("{files}", files) for arg in launch.argv]
+        env = os.environ | settings.get("env", {}) | launch.env
+        env = {k: str(v) for k, v in env.items() if not k.startswith("WAVEDEV_")}
+        try:
+            result = subprocess.run(argv, cwd=chat.cwd, env=env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True)
+        except OSError as exc:
+            raise WavedevError(f"ask {chat.id} failed: {exc}") from exc
+    if result.returncode:
+        detail = "\n".join(result.stderr.strip().splitlines()[-20:]) or f"exit {result.returncode}"
+        raise WavedevError(f"ask {chat.id} failed: {detail}")
+    answer = result.stdout.strip()
+    if not answer:
+        raise WavedevError(f"ask {chat.id} returned no answer")
+    return answer
 
 
 def _respawn_impl(wave, record, cfg, *, force=False):
