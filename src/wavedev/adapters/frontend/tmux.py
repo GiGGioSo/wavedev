@@ -5,7 +5,7 @@ from uuid import uuid4
 from wavedev.core import WavedevError
 
 NAME = "tmux"
-CAPS = {"type", "respawn", "status"}
+CAPS = {"type", "respawn", "status", "layout"}
 
 
 def _run(*args, text=None, check=True):
@@ -37,6 +37,7 @@ def open(session: str, chat_id: str, label: str, argv: list[str], cwd: Path) -> 
     else:
         cmd = ["new-session", "-d", "-s", session]
     pane = _run(*cmd, "-n", label, "-c", cwd, "-P", "-F", "#{pane_id}", "--", *argv).stdout.strip()
+    _run("set-option", "-p", "-t", pane, "@wavedev-label", label)
     return _stamp(pane)
 
 
@@ -76,6 +77,31 @@ def capture(handle: str, lines: int) -> str:
     # -S -N returns N scrollback lines plus the whole visible pane; keep only the last N.
     output = _run("capture-pane", "-p", "-J", "-S", f"-{lines}", "-t", _pane(handle)).stdout
     return "\n".join(output.rstrip().splitlines()[-lines:])
+
+
+def layout(mode: str, handles: list[str]) -> None:
+    panes = [_pane(handle) for handle in handles]
+    if mode == "tabs":
+        for pane in panes:
+            session, count, *label = _run(
+                "display-message", "-p", "-t", pane, "#{session_id} #{window_panes} #{@wavedev-label}"
+            ).stdout.strip().split(maxsplit=2)
+            # Joined windows keep the anchor's name and broken-out ones take the program's: restore labels.
+            if int(count) > 1:
+                _run("break-pane", "-d", "-s", pane, "-t", f"{session}:", *(["-n", label[0]] if label else []))
+            elif label:
+                _run("rename-window", "-t", pane, label[0])
+        return
+
+    anchor = panes[0]
+    window = _run("display-message", "-p", "-t", anchor, "#{window_id}").stdout
+    # Each join inserts immediately after the anchor.
+    for pane in reversed(panes[1:]):
+        if _run("display-message", "-p", "-t", pane, "#{window_id}").stdout != window:
+            # Don't halve the anchor on every join before the final resize.
+            _run("join-pane", "-d", "-h", "-l", "1", "-s", pane, "-t", anchor)
+    preset = {"side": "even-horizontal", "stack": "even-vertical", "tiled": "tiled"}
+    _run("select-layout", "-t", anchor, preset[mode])
 
 
 def close(handle: str) -> None:

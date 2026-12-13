@@ -37,12 +37,18 @@ def test_resume(chat, local):
     chat.session = "original-session"
     chat.transcript_path = str(chat.cwd / "a session.jsonl") if local else None
     chat.settings["question_forms"] = False
+    chat.settings["config"] = {"prewalk": True, "autoResume": True, "modelProviderOrder": ["other"],
+                               "plan": {"enabled": True, "defaultOnStartup": True, "custom": 1},
+                               "ask": {"enabled": True}}
     launch = omp.launch(chat, "resume", None)
     argv = launch.argv
     assert argv[argv.index("--resume") + 1] == (chat.transcript_path or chat.session)
     config = json.loads(launch.files["omp.yml"])
     assert not config["ask"]["enabled"] and "--tools" not in argv
     assert "--plan" not in argv and not config["plan"]["enabled"]
+    assert config["prewalk"] and not config["autoResume"]
+    assert config["modelProviderOrder"] == ["openai", "openai-codex"]
+    assert config["plan"]["custom"] == 1 and not config["plan"]["defaultOnStartup"]
 
 
 def test_invalid_modes(chat):

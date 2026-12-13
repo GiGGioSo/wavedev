@@ -28,6 +28,34 @@ def _wait(channel):
     subprocess.run(["tmux", "wait-for", channel], check=True, timeout=5)
 
 
+def test_layout(server):
+    handles = [tmux.open("wave", str(i), str(i), ["cat"], server) for i in range(3)]
+    tmux.open("unrelated", "other", "other", ["cat"], server)
+
+    def positions():
+        return [
+            subprocess.check_output(
+                ["tmux", "display-message", "-p", "-t", handle.partition(":")[0],
+                 "#{window_id} #{pane_left} #{pane_top}"], text=True
+            ).split()
+            for handle in handles
+        ]
+
+    tmux.layout("side", handles)
+    windows, left, top = zip(*positions())
+    assert len(set(windows)) == len(set(top)) == 1
+    assert int(left[0]) < int(left[1]) < int(left[2])
+    tmux.layout("stack", handles)
+    windows, left, top = zip(*positions())
+    assert len(set(windows)) == len(set(left)) == 1
+    assert int(top[0]) < int(top[1]) < int(top[2])
+    tmux.layout("tabs", handles)
+    assert len({window for window, _, _ in positions()}) == 3
+    windows = subprocess.check_output(["tmux", "list-windows", "-t", "wave", "-F", "#{window_name}"], text=True)
+    assert sorted(windows.split()) == ["0", "1", "2"]
+    assert all(tmux.alive(handle) for handle in handles)
+
+
 def test_panes(server):
     script = "stty -echo; printf 'ready\\n'; tmux wait-for -S ready; cat > input; tmux wait-for -S saved; exec cat"
     pane = tmux.open("wave", "01-a", "plan:01", ["sh", "-c", script], server)

@@ -8,7 +8,7 @@ from uuid import uuid4
 from wavedev.core import WavedevError
 
 NAME = "tern"
-CAPS = {"type", "respawn"}
+CAPS = {"type", "respawn", "layout"}
 _MARKER = "env WAVEDEV_TERN_BLOCK="
 
 
@@ -106,6 +106,24 @@ def capture(handle: str, lines: int) -> str:
     pane, _, _, _, env = _owned(handle)
     text = _run("capture", pane, "--scrollback", env=env)["text"]
     return "\n".join(text.rstrip("\n").splitlines()[-lines:]) if lines > 0 else ""
+
+
+def layout(mode: str, handles: list[str]) -> None:
+    if mode == "tabs":
+        for handle in handles:
+            # Re-list per block: earlier moves change tab membership.
+            pane, _, tab, _, env = _owned(handle)
+            if len(tab["blocks"]) > 1:
+                _run("move", pane, "new-tab", env=env)
+        return
+    blocks = [_owned(handle) for handle in handles]
+    for i in range(1, len(blocks)):
+        pane, _, _, _, env = blocks[i]
+        if mode == "tiled" and i > 1:
+            _run("move", pane, "below", blocks[i - 2][0], env=env)
+        else:
+            direction = "below" if mode == "stack" else "right-of"
+            _run("move", pane, direction, blocks[i - 1][0], env=env)
 
 
 def close(handle: str) -> None:

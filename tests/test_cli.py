@@ -152,3 +152,41 @@ def test_trigger_cli_preserves_child_arguments_and_refuses_chat_approval(wave, m
     capsys.readouterr()
     assert cli.main([*prefix, "triggers"]) == 0
     assert json.loads(capsys.readouterr().out) == []
+
+
+def test_set_changes_next_start_but_worker_cannot_override(wave, monkeypatch, capsys):
+    (wave / "01_task.md").touch()
+    prefix = ["--wave", str(wave)]
+    assert cli.main([*prefix, "set", "1", "plan", "false"]) == 0
+    assert json.loads(capsys.readouterr().out)["by"] == "user"
+    assert cli.main([*prefix, "start", "1"]) == 0
+    state = guides.load_state(wave, "01")
+    assert state["phase"] == "impl"
+    monkeypatch.setenv("WAVEDEV_CHAT", state["chats"][0])
+    assert cli.main([*prefix, "set", "1", "code_changes", "false"]) == 1
+    assert "cannot call set" in capsys.readouterr().err
+    assert guides.load_state(wave, "01")["overrides"] == {"plan": False}
+
+
+def test_events_pages_forward_from_sequence(wave, capsys):
+    (wave / "01_task.md").touch()
+    prefix = ["--wave", str(wave)]
+    assert cli.main([*prefix, "start", "1"]) == 0
+    assert cli.main([*prefix, "send", "1", "continue"]) == 0
+    capsys.readouterr()
+    rows = store.read_jsonl(wave / ".wavedev/events.jsonl")
+    assert cli.main([*prefix, "events", "--since", str(rows[0]["seq"]), "--limit", "1"]) == 0
+    assert json.loads(capsys.readouterr().out) == [rows[1]]
+
+
+def test_record_change_attributes_merge_to_manager(wave, monkeypatch, capsys):
+    (wave / "01_task.md").touch()
+    (wave / "02_duplicate.md").touch()
+    prefix = ["--wave", str(wave)]
+    assert cli.main([*prefix, "manager"]) == 0
+    capsys.readouterr()
+    monkeypatch.setenv("WAVEDEV_CHAT", "manager")
+    assert cli.main([*prefix, "record_change", "merge", "2", "--why", "same scope", "--merged-into", "1"]) == 0
+    change = json.loads(capsys.readouterr().out)
+    assert change["by"] == {"chat": "manager"} and change["merged_into"] == "01"
+    assert guides.lookup(wave, "2").status == "dropped"

@@ -4,6 +4,7 @@ import shlex
 import pytest
 
 from wavedev.adapters.harness import claude
+from wavedev.core import WavedevError
 from wavedev.core.chats import Chat
 
 
@@ -15,6 +16,25 @@ def chat(tmp_path):
                 add_dirs=["/a b", "/c"], tools=["report", "done"],
                 mcp_argv=[*prefix, "mcp", "--wave", str(tmp_path), "--chat", "01-a"],
                 hook_argv=[*prefix, "hook", "claude"], wave=tmp_path)
+
+
+def test_custom_hooks_survive_alongside_wavedev_hooks(chat):
+    custom = {"hooks": [{"type": "command", "command": "notify"}]}
+    chat.settings["config"] = {"env": {"NAME": "value"}, "disableAllHooks": True,
+                               "hooks": {"Stop": [custom], "PreCompact": [custom]}}
+    settings = json.loads(claude.launch(chat, "start", None).files["settings.json"])
+    assert settings["env"] == {"NAME": "value"} and not settings.get("disableAllHooks")
+    assert settings["hooks"]["PreCompact"] == [custom]
+    user, wired = settings["hooks"]["Stop"]
+    assert user == custom and shlex.split(wired["hooks"][0]["command"]) == [*chat.hook_argv, "Stop"]
+    assert chat.settings["config"]["hooks"]["Stop"] == [custom]
+
+
+@pytest.mark.parametrize("config", [[], {"hooks": []}, {"hooks": {"PreCompact": "bad"}}])
+def test_invalid_config(chat, config):
+    chat.settings["config"] = config
+    with pytest.raises(WavedevError):
+        claude.launch(chat, "start", None)
 
 
 def test_start(chat):

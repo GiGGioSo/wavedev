@@ -21,6 +21,8 @@ _TOOLS = {
                       {"question": _STRING, "split_from": _STRING, "merged_into": _STRING}),
     "why": ("Set the reason for a recorded change.", {"change": _STRING, "text": _STRING}, {}),
     "changes": ("List recorded changes, optionally for one guide.", {}, {"guide": _STRING}),
+    "set": ("Override a guide setting.", {"guide": _STRING, "key": _STRING, "value": _STRING}, {}),
+    "layout": ("Arrange live chats in tabs, side, stack or tiled mode.", {"mode": _STRING}, {"chats": _STRINGS}),
     "start": ("Start workers for the specified guides.", {"guides": _STRINGS}, {}),
     "impl": ("Approve a guide's plan and enter implementation.", {"guide": _STRING}, {}),
     "review": ("Review completed guides.", {"guides": _STRINGS}, {"route": _STRING}),
@@ -164,6 +166,10 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
             return json.dumps(history.set_why(wave, args["change"], args["text"]))
         case "changes":
             return json.dumps(history.changes(wave, args.get("guide")))
+        case "set":
+            return json.dumps(guides.set_setting(wave, args["guide"], args["key"], args["value"], caller))
+        case "layout":
+            return "\n".join(chats.layout(wave, args["mode"], args.get("chats")))
         case "start":
             return "\n".join(chats.launch_hint(wave, cid) for cid in chats.start_guides(wave, args["guides"], caller))
         case "impl":

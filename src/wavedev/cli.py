@@ -64,6 +64,9 @@ def main(argv=None) -> int:
         return commands.add_parser(name, parents=[common], help=help)
 
     command("status", "show wave and guide state").add_argument("--all", action="store_true")
+    events = command("events", "read recent events")
+    events.add_argument("--since", type=int, default=argparse.SUPPRESS)
+    events.add_argument("--limit", type=int, default=argparse.SUPPRESS)
     command("use", "set this repository's active wave").add_argument("wave_dir", type=Path)
     plan = command("plan", "start the wave's planner")
     up = command("up", "adopt the current harness session as planner")
@@ -94,11 +97,25 @@ def main(argv=None) -> int:
     command("manager", "start the wave's manager")
     command("start", "start worker chats").add_argument("guides", nargs="+")
     command("impl", "approve a guide's plan").add_argument("guide")
+    setting = command("set", "override a guide setting")
+    setting.add_argument("guide")
+    setting.add_argument("key")
+    setting.add_argument("value")
+    layout = command("layout", "arrange live chats")
+    layout.add_argument("mode", choices=chats.LAYOUTS)
+    layout.add_argument("chats", nargs="*")
     send = command("send", "send a message to a chat")
     send.add_argument("--findings", metavar="REVIEW", default=argparse.SUPPRESS)
     send.add_argument("target")
     send.add_argument("text", nargs="*", default=argparse.SUPPRESS)
     send.add_argument("--guide-update", action="store_true")
+    change = command("record_change", "record a guide or index change")
+    change.add_argument("kind")
+    change.add_argument("guides", nargs="+")
+    change.add_argument("--why", required=True)
+    change.add_argument("--question", default=argparse.SUPPRESS)
+    change.add_argument("--split-from", default=argparse.SUPPRESS)
+    change.add_argument("--merged-into", default=argparse.SUPPRESS)
     why = command("why", "set the reason for a recorded change")
     why.add_argument("change")
     why.add_argument("text", nargs="+")
@@ -174,7 +191,7 @@ def main(argv=None) -> int:
                 caller = None
                 if name in ("send", "why") and "text" in params:
                     params["text"] = " ".join(params["text"])
-                if name == "prune" and not params["chats"]:
+                if name in ("prune", "layout") and not params["chats"]:
                     del params["chats"]
                 if name == "when":
                     condition = params.pop("condition")
@@ -187,6 +204,7 @@ def main(argv=None) -> int:
                     if len(condition) < 2:
                         raise WavedevError("when requires at least one guide and an event")
                     params["guides"], params["event"] = condition[:-1], condition[-1]
+                if name in ("when", "set", "record_change"):
                     caller = os.environ.get("WAVEDEV_CHAT") or None
                 print(tools.call(path, name, params, caller=caller))
     except (WavedevError, OSError, ValueError) as exc:

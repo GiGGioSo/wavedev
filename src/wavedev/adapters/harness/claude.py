@@ -2,7 +2,9 @@ import json
 import shlex
 from pathlib import Path
 
+from wavedev.core import WavedevError
 from wavedev.core.chats import Chat, Launch
+from wavedev.core.config import deep_merge
 
 NAME = "claude"
 CAPS = {"preset_session", "plan_mode", "question_forms", "mcp"}
@@ -33,15 +35,20 @@ def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
     if prompt is not None:
         argv += ["--", prompt]
 
-    hooks = {}
+    settings = deep_merge(chat.settings.get("config", {}), {})
+    hooks = settings.get("hooks", {})
+    if not isinstance(hooks, dict) or not all(isinstance(entries, list) for entries in hooks.values()):
+        raise WavedevError("Claude config.hooks must be a table of lists")
+    settings["hooks"] = hooks.copy()
+    settings.pop("disableAllHooks", None)
     for native, matcher in _MATCHERS.items():
         command = shlex.join([*chat.hook_argv, native])
         entry = {"hooks": [{"type": "command", "command": command}]}
         if matcher:
             entry["matcher"] = matcher
-        hooks[native] = [entry]
+        settings["hooks"][native] = [*hooks.get(native, []), entry]
     server = {"command": chat.mcp_argv[0], "args": chat.mcp_argv[1:]}
-    return Launch(argv, files={"settings.json": json.dumps({"hooks": hooks}),
+    return Launch(argv, files={"settings.json": json.dumps(settings, allow_nan=False),
                                "mcp.json": json.dumps({"mcpServers": {"wavedev": server}})})
 
 

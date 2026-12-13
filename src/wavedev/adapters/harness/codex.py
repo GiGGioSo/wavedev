@@ -9,6 +9,7 @@ from tempfile import NamedTemporaryFile
 
 from wavedev.core import WavedevError
 from wavedev.core.chats import Chat, Launch
+from wavedev.core.config import deep_merge
 
 NAME = "codex"
 CAPS = {"question_forms", "mcp"}
@@ -79,6 +80,17 @@ def setup() -> str:
     return f"Review and trust the wavedev commands from {path} in Codex /hooks."
 
 
+def _overrides(config: dict, prefix: str = ""):
+    for key, value in config.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", key):
+            raise WavedevError(f"Invalid Codex config key: {key!r}")
+        path = prefix + key
+        if isinstance(value, dict):
+            yield from _overrides(value, path + ".")
+        else:
+            yield path, value
+
+
 def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
     argv = [NAME]
     if mode == "resume" and chat.session:
@@ -88,12 +100,16 @@ def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
     model, _, effort = chat.model.partition(":")
     # Hooks must inherit this chat's environment, not that of a shared server.
     argv += ["--no-daemon", "-m", model]
-    overrides = {"mcp_servers.wavedev.command": chat.mcp_argv[0], "mcp_servers.wavedev.args": chat.mcp_argv[1:]}
+    overrides = {"mcp_servers": {"wavedev": {"command": chat.mcp_argv[0], "args": chat.mcp_argv[1:]}}}
     if effort:
         overrides["model_reasoning_effort"] = effort
     if chat.settings.get("question_forms") is False:
-        overrides["tools.experimental_request_user_input.enabled"] = False
-    for key, value in overrides.items():
+        overrides["tools"] = {"experimental_request_user_input": {"enabled": False}}
+    user = deep_merge(chat.settings.get("config", {}), {})
+    if isinstance(user.get("mcp_servers"), dict):
+        # The wavedev server entry is wiring; a user env there could inject WAVEDEV_* config.
+        user["mcp_servers"] = {k: v for k, v in user["mcp_servers"].items() if k != "wavedev"}
+    for key, value in _overrides(deep_merge(user, overrides)):
         argv += ["-c", f"{key}={json.dumps(value, ensure_ascii=False)}"]
     for directory in chat.add_dirs:
         argv += ["--add-dir", directory]

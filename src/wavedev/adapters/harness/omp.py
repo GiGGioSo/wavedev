@@ -5,6 +5,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from wavedev.core.chats import Chat, Launch
+from wavedev.core.config import deep_merge
 
 NAME = "omp"
 CAPS = {"plan_mode", "question_forms", "plan_capture"}
@@ -38,7 +39,8 @@ def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
         config["ask"] = {"enabled": False}
     if prompt is not None:
         argv += ["--", prompt]
-    return Launch(argv, {"WAVEDEV_ARGV": json.dumps(chat.hook_argv[:-2])}, {"omp.yml": json.dumps(config)})
+    config = deep_merge(chat.settings.get("config", {}), config)
+    return Launch(argv, {"WAVEDEV_ARGV": json.dumps(chat.hook_argv[:-2])}, {"omp.yml": json.dumps(config, allow_nan=False)})
 
 
 def translate(native: str, payload: dict, chat: Chat) -> list[dict]:

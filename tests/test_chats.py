@@ -49,6 +49,43 @@ def test_hooks_transition_plan_and_route_answer(wave, fake_frontend):
     assert pane["typed"][-1] != "choice $2"
 
 
+@pytest.mark.parametrize("kind", ["plan", "permission", "unknown"])
+def test_send_never_confirms_a_waiting_prompt(wave, fake_frontend, kind):
+    (wave / "01_feature.md").touch()
+    cid, = chats.start_guides(wave, ["1"], by=None)
+    native(wave, cid, "chat.waiting", {"kind": kind})
+    with pytest.raises(WavedevError):
+        chats.send(wave, "1", "continue", by="planner")
+    pane = fake_frontend()["panes"][chats.handle(wave, cid)]
+    assert pane["typed"] == pane["keys"] == []
+    # A pane that looks dead must not resume the session with the text either.
+    chats.load_adapter("frontend", "fake", guides.settings(wave, None), wave).close(chats.handle(wave, cid))
+    with pytest.raises(WavedevError):
+        chats.send(wave, "1", "continue", by="planner")
+    assert len(fake_frontend()["panes"]) == 1
+    assert not any(e["name"] == "message.sent" for e in store.read_jsonl(wave / ".wavedev/events.jsonl"))
+
+
+def test_permission_notice_keeps_pending_plan_for_impl(wave):
+    (wave / "01_feature.md").touch()
+    cid, = chats.start_guides(wave, ["1"], by=None)
+    native(wave, cid, "plan.proposed", {"plan": "do it"})
+    native(wave, cid, "chat.waiting", {"kind": "permission", "question": "approve the plan?"})
+    assert chats.read(wave, cid)["question"] == {"kind": "plan", "text": "do it"}
+    chats.impl(wave, "01", by="user")
+    approved = [e for e in store.read_jsonl(wave / ".wavedev/events.jsonl") if e["name"] == "plan.approved"]
+    assert approved[-1]["data"]["plan"] == "do it"
+
+
+def test_layout_rejects_bad_modes_and_unsupported_frontends(wave, monkeypatch):
+    chats.start_chat(wave, "manager")
+    with pytest.raises(WavedevError):
+        chats.layout(wave, "diagonal", None)
+    monkeypatch.setenv("WAVEDEV_FRONTEND", "none")
+    with pytest.raises(WavedevError, match="none"):
+        chats.layout(wave, "side", None)
+
+
 def test_prune_done_and_send_reopen(wave, fake_frontend):
     (wave / "03_ops.md").write_text("---\nplan: false\n---\n")
     cid, = chats.start_guides(wave, ["03"], by=None)

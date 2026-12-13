@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 NAME = "fake"
-CAPS = {"type", "respawn", "status"}
+CAPS = {"type", "respawn", "status", "layout"}
 
 
 @contextmanager
@@ -52,6 +52,11 @@ def capture(handle, lines):
 def close(handle):
     with state() as data:
         data["panes"][handle]["alive"] = False
+
+
+def layout(mode, handles):
+    with state() as data:
+        data.setdefault("layouts", []).append({"mode": mode, "handles": handles})
 
 
 def status(session, text):

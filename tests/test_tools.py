@@ -59,3 +59,55 @@ def test_planner_amend_reaches_worker_once(wave, fake_frontend):
     assert "behind" not in tools.call(wave, "status", {}, planner)
     with pytest.raises(WavedevError, match="not behind"):
         tools.call(wave, "send", update, planner)
+
+
+def test_set_records_effective_value_and_keeps_frozen_isolation(wave):
+    (wave / "01_task.md").write_text("---\nplan: false\ncommit:\n  instruct: false\n---\n")
+    manager = chats.start_chat(wave, "manager")["id"]
+    args = {"guide": "1", "key": "commit.instruct", "value": "true"}
+    entry = json.loads(tools.call(wave, "set", args, manager))
+    state = guides.load_state(wave, "01")
+    assert state["overrides"] == {"commit": {"instruct": True}}
+    assert state["settings_history"] == [entry]
+    assert entry.pop("ts")
+    assert entry == {"key": "commit.instruct", "from": False, "to": True, "by": manager}
+    assert guides.settings(wave, guides.lookup(wave, "1"))["commit"]["instruct"] is True
+
+    worker, = chats.start_guides(wave, ["1"], manager)
+    with pytest.raises(WavedevError):
+        tools.call(wave, "set", args | {"value": "false"}, worker)
+    with pytest.raises(WavedevError):
+        tools.call(wave, "set", {"guide": "1", "key": "isolation", "value": "guide"}, manager)
+    with (wave / ".wavedev/config.toml").open("a") as config:
+        config.write('[profiles.moved]\nworktrees_dir = "{repo}/elsewhere"\n')
+    with pytest.raises(WavedevError):
+        tools.call(wave, "set", {"guide": "1", "key": "profile", "value": "moved"}, manager)
+    assert guides.load_state(wave, "01")["settings_history"] == state["settings_history"]
+
+
+def test_set_rejects_unsafe_keys_bad_values_and_dropped_guides(wave):
+    (wave / "01_task.md").touch()
+    for key, raw in [("on", "[]"), ("commit.rules", "@/private"), ("plan", "1"),
+                     ("code_changes", '"false"'), ("isolation", "repo"), ("profile", "unknown")]:
+        with pytest.raises(WavedevError):
+            guides.set_setting(wave, "1", key, raw, None)
+    (wave / "01_task.md").write_text("---\nstatus: dropped\n---\n")
+    with pytest.raises(WavedevError):
+        guides.set_setting(wave, "1", "code_changes", "false", None)
+    assert not guides.load_state(wave, "01")["settings_history"]
+
+
+def test_layout_orders_live_chats_and_requires_all_explicit_targets(wave, fake_frontend):
+    for gid in ("01", "02", "03"):
+        (wave / f"{gid}_task.md").touch()
+    second, first, closed = chats.start_guides(wave, ["2", "1", "3"], None)
+    chats.prune(wave, [closed], None)
+    chats.start_chat(wave, "manager")
+    chats.start_chat(wave, "planner")
+    ordered = ["planner", "manager", first, second]
+    result = tools.call(wave, "layout", {"mode": "tiled"}, "manager")
+    assert result.splitlines() == ordered
+    with pytest.raises(WavedevError):
+        chats.layout(wave, "side", ["1", "3"])
+    assert fake_frontend()["layouts"] == [
+        {"mode": "tiled", "handles": [chats.handle(wave, cid) for cid in ordered]}]

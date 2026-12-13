@@ -32,15 +32,25 @@ def _merge(base: dict, layer: dict, *, top: bool = True) -> dict:
     return result
 
 
+def deep_merge(base: dict, layer: dict) -> dict:
+    if not isinstance(base, dict) or not isinstance(layer, dict):
+        raise WavedevError("config must be a table")
+    return _merge(base, layer, top=False)
+
+
+def parse_value(raw: str):
+    try:
+        return tomllib.loads("v = " + raw)["v"]
+    except tomllib.TOMLDecodeError:
+        return raw
+
+
 def _from_env(env: Mapping[str, str]) -> dict:
     layer = {}
     for name, raw in env.items():
         if not name.startswith("WAVEDEV_") or name in {"WAVEDEV_WAVE", "WAVEDEV_CHAT"}:
             continue
-        try:
-            value = tomllib.loads("v = " + raw)["v"]
-        except tomllib.TOMLDecodeError:
-            value = raw
+        value = parse_value(raw)
         for key in reversed(name.removeprefix("WAVEDEV_").lower().split("__")):
             value = {key: value}
         layer = _merge(layer, value)

@@ -19,6 +19,7 @@ def test_guide_worktrees_branch_from_first_dependency(wave, fake_frontend):
     root = git.repo(wave)
     directory = root / ".wavedev-worktrees/wave"
     state = guides.load_state(wave, "01")
+    assert state["phase"] == chats.read(wave, cid)["role"] == "impl"
     cwd = directory / "01"
     assert state["worktree"] == "01" and state["base"] == git.head(cwd) == git.head(root)
     assert state["branch"] == git.run(cwd, "branch", "--show-current").stdout.strip() == "wavedev/wave/01"
@@ -51,19 +52,23 @@ def test_wave_worktree_reuse_and_explicit_removal(wave, capsys):
 
 
 def test_approval_moves_pane_into_worktree(wave, fake_frontend):
-    guide(wave, "01", "isolation: guide\nroles: {impl: cheap}")
+    guide(wave, "01", "isolation: guide\nroles: {plan: default, impl: cheap}\n"
+          "chats: {default: {model: thinker}, cheap: {model: builder}}")
     cid, = chats.start_guides(wave, ["1"], by=None)
     record = chats.read(wave, cid)
     pane = chats.handle(wave, cid)
     assert record["cwd"] == str(git.repo(wave))
+    assert (record["profile"], record["model"]) == ("default", "thinker")
     chats.impl(wave, "1", by=None)
     state = guides.load_state(wave, "01")
     assert state["isolation"] == "guide" and state["chats"] == [cid]
     cwd = git.repo(wave) / ".wavedev-worktrees/wave/01"
     new = chats.read(wave, cid)
     assert new["session"] == record["session"] and new["profile"] == "cheap" and new["role"] == "impl"
+    assert new["model"] == "builder"
     assert chats.handle(wave, cid) == pane
     assert fake_frontend()["panes"][pane]["cwd"] == new["cwd"] == str(cwd)
+    assert f"fake-agent resume {cid}" in Path(fake_frontend()["panes"][pane]["argv"][1]).read_text()
     assert cli.main(["worktree", "remove", "1", "--delete-branch", "--wave", str(wave)]) == 0
     assert not cwd.exists() and not git.run(git.repo(wave), "branch", "--list", state["branch"]).stdout
 

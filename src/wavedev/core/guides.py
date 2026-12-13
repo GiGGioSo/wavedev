@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 
 from . import WavedevError, config, events, git, store
@@ -33,6 +34,48 @@ def settings(wave: Path, guide: Guide | None) -> dict:
     if guide is None:
         return config.resolve(wave)
     return config.resolve(wave, guide.meta, load_state(wave, guide.id)["overrides"])
+
+
+_SETTINGS = {
+    "plan": bool, "code_changes": bool, "isolation": str, "profile": str,
+    "commit.instruct": bool,
+}
+
+
+def set_setting(wave: Path, gid: str, key: str, raw: str, by: str | None) -> dict:
+    if key not in _SETTINGS:
+        raise WavedevError(f"unknown setting {key}; allowed: {', '.join(_SETTINGS)}")
+    value = config.parse_value(raw)
+    if not isinstance(value, _SETTINGS[key]):
+        raise WavedevError(f"{key} requires {_SETTINGS[key].__name__}")
+    if key == "isolation" and value not in ("none", "wave", "guide"):
+        raise WavedevError("isolation must be none, wave or guide")
+
+    with store.lock(wave):
+        guide = lookup(wave, gid)
+        if guide.status == "dropped":
+            raise WavedevError(f"guide {guide.id} is dropped")
+        state = load_state(wave, guide.id)
+        if key == "isolation" and state["isolation"] is not None:
+            raise WavedevError("cannot change isolation after implementation starts")
+        overrides = state["overrides"]
+        cfg = config.resolve(wave, guide.meta, overrides)
+        if key == "profile" and value not in cfg["profiles"]:
+            raise WavedevError(f"unknown profile: {value}")
+        if key == "profile" and state["isolation"] is not None:
+            after = config.resolve(wave, guide.meta, config.deep_merge(overrides, {"profile": value}))
+            if after["worktrees_dir"] != cfg["worktrees_dir"]:
+                raise WavedevError("profile would move the guide's worktree after implementation started")
+        *parents, field = key.split(".")
+        for parent in parents:
+            overrides = overrides.setdefault(parent, {})
+            cfg = cfg[parent]
+        entry = {"ts": datetime.now(UTC).isoformat(), "key": key, "from": cfg[field],
+                 "to": value, "by": by or "user"}
+        overrides[field] = value
+        state["settings_history"].append(entry)
+        save_state(wave, state)
+        return entry
 
 
 def other_states(wave, gid):

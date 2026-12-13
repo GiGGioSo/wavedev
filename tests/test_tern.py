@@ -49,6 +49,25 @@ def test_adoption_rejects_selectors_and_replaced_daemons(tmp_path):
         tern.close(handle)
 
 
+def test_layout(session, tmp_path):
+    handles = [tern.open(session, str(i), str(i), ["cat"], tmp_path) for i in range(3)]
+    ids = {json.loads(handle)[0] for handle in handles}
+
+    def tabs():
+        sessions = json.loads(subprocess.check_output(["tern", "ls", "--json"]))["sessions"]
+        current = next(item for item in sessions if item["name"] == session)
+        return [{str(block["id"]) for block in tab["blocks"]} for tab in current["tabs"]]
+
+    for mode in ("tiled", "side", "stack"):
+        tern.layout(mode, handles)
+        assert tabs() == [ids]
+    # The first listed block also leaves a shared tab.
+    tern.layout("tabs", handles[1:] + handles[:1])
+    separate = tabs()
+    assert len(separate) == 3 and all(len(tab) == 1 for tab in separate)
+    assert all(tern.alive(handle) for handle in handles)
+
+
 def test_tern_blocks(session, tmp_path):
     script = '''printf '%s\\n' "$TERN_PANE" "$TERN_PANE_SOCKET" "$WAVEDEV_TERN_BLOCK" > identity
 stty -echo; echo ready

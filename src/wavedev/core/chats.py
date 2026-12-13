@@ -21,6 +21,7 @@ from .wave import status_text
 
 # -P: never import a same-named module from the chat cwd (the project checkout).
 WAVEDEV_ARGV = [sys.executable, "-P", "-m", "wavedev"]
+LAYOUTS = ("tabs", "side", "stack", "tiled")
 
 
 @dataclass
@@ -435,11 +436,18 @@ def _deliver(chat, cfg, record, text):
     pane = handle(wave, chat.id)
     frontend = _frontend(wave, cfg, pane)
     alive = pane and frontend.alive(pane)
+    question = record.get("question") or {}
+    # Refuse even when the pane looks dead: resuming with this text would answer the prompt.
+    if record["status"] == "waiting" and question.get("kind") != "form":
+        kind = question.get("kind")
+        raise WavedevError(f"chat {chat.id} is waiting on a {kind}: " + (
+            f"approve it with wavedev impl {chat.guide}" if kind == "plan" and chat.guide
+            else "answer it in its terminal"))
+    waiting = alive and record["status"] == "waiting"
     if "type" not in frontend.CAPS:
         raise WavedevError("type it in its terminal" if alive else "open it first")
     if alive:
-        # Enter in an open dialog would confirm its first option; close it before typing.
-        if record["status"] == "waiting":
+        if waiting:
             harness = load_adapter("harness", record["harness"], cfg, wave)
             frontend.keys(pane, *harness.dismiss_keys())
         frontend.type_text(pane, text)
@@ -514,6 +522,35 @@ def question(wave, target) -> dict:
     if record["question"] is not None:
         return result | {"question": record["question"]}
     return result | {"screen": peek(wave, cid)}
+
+
+def layout(wave: Path, mode: str, targets: list[str] | None) -> list[str]:
+    if mode not in LAYOUTS:
+        raise WavedevError(f"layout must be one of: {', '.join(LAYOUTS)}")
+    cfg = guides.settings(wave, None)
+    frontend = _frontend(wave, cfg)
+    if "layout" not in frontend.CAPS:
+        raise WavedevError(f"frontend {cfg['frontend']} does not support layout")
+    with store.lock(wave):
+        directory = store.wavedev_dir(wave)
+        local = store.read_json(directory / "local/handles.json", {})
+        if targets is None:
+            priority = {"planner": 0, "manager": 1}
+            ids = sorted((p.stem for p in (directory / "chats").glob("*.json")),
+                         key=lambda cid: (priority.get(cid, 2), cid))
+        else:
+            ids = [resolve_target(wave, target) for target in targets]
+        panes = {}
+        for cid in ids:
+            pane = local.get(cid, {}).get("handle")
+            if pane and not pane.startswith("pid:") and frontend.alive(pane):
+                panes[cid] = pane
+            elif targets is not None:
+                raise WavedevError(f"no live frontend handle for {cid}")
+        if not panes:
+            raise WavedevError("no live chats to arrange")
+        frontend.layout(mode, list(panes.values()))
+        return list(panes)
 
 
 def prune(wave, chat_ids: list[str] | None, by) -> list[str]:

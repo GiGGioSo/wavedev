@@ -36,6 +36,7 @@ question_forms = true
 args = []
 env = {}
 files = {}
+config = {}
 
 [chats.cheap]
 harness = "claude"

@@ -25,6 +25,11 @@ def test_launch(chat, mode):
     if mode == "resume":
         chat.session = "01a2553b-b248-7910-8dfc-4137407b0235"
         chat.settings["question_forms"] = False
+    chat.settings["config"] = {"mcp_servers": {"wavedev": {"command": "other", "args": ["bad"],
+                                                         "env": {"FOO": "bar"}}},
+                               "model_reasoning_effort": "high", "features": {"nested-key": True}}
+    if mode == "resume":
+        chat.settings["config"]["tools"] = {"experimental_request_user_input": {"enabled": True}}
     argv = codex.launch(chat, mode, "--not-a-flag").argv
     assert argv[:3] == (["codex", "resume", chat.session] if mode == "resume" else ["codex", "--no-daemon", "-m"])
     assert argv[argv.index("-m") + 1] == "gpt-5.6-luna"
@@ -33,6 +38,7 @@ def test_launch(chat, mode):
     opts = tomllib.loads("\n".join(argv[i + 1] for i, flag in enumerate(argv) if flag == "-c"))
     assert opts["model_reasoning_effort"] == "low"
     assert opts["mcp_servers"]["wavedev"] == {"command": chat.mcp_argv[0], "args": chat.mcp_argv[1:]}
+    assert opts["features"] == {"nested-key": True}
     if mode == "resume":
         assert opts["tools"]["experimental_request_user_input"] == {"enabled": False}
     else:
@@ -43,6 +49,13 @@ def test_launch(chat, mode):
 def test_invalid_launch(chat, mode):
     with pytest.raises(ValueError):
         codex.launch(chat, mode, None)
+
+
+@pytest.mark.parametrize("config", [False, {"mcp_servers.wavedev": {}}, {"features": {"bad=key": 1}}])
+def test_invalid_config(chat, config):
+    chat.settings["config"] = config
+    with pytest.raises(WavedevError):
+        codex.launch(chat, "start", None)
 
 
 def test_setup_preserves_user_hooks_and_skips_unmanaged_processes(tmp_path, monkeypatch):

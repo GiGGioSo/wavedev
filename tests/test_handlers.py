@@ -12,18 +12,17 @@ def test_history_changes_dispatch_to_layered_handlers_and_frontend(wave, fake_fr
     chats.start_guides(wave, ["01"], None)
     directory = store.wavedev_dir(wave)
     config = directory / "config.toml"
-    with config.open("a") as stream:
-        stream.write('\n[notify]\nevents = ["change.*", "guide.behind"]\n')
 
-    def handler(event, name):
+    def handler(event, name, table="on"):
         command = (f'printf "{name}:%s\\n" "$PWD|$WAVEDEV_EVENT|$WAVEDEV_GUIDE"; '
-                   f'cat > {name}.fifo')
-        return f'\n[[on]]\nevent = "{event}"\nrun = {json.dumps(command)}\n'
+                   f'cat > {name}.json && cat {name}.json > {name}.fifo')
+        return f'\n[[{table}]]\nevent = "{event}"\nrun = {json.dumps(command)}\n'
 
     # Handlers are appended across layers, not replaced by the nearest layer.
     (wave / "wavedev.toml").write_text(handler("change.*", "change"))
-    with config.open("a") as stream:
-        stream.write(handler("guide.behind", "behind"))
+    config.write_text('profile = "focused"\n' + config.read_text() +
+                      '\n[notify]\nevents = ["change.*", "guide.behind"]\n' +
+                      handler("guide.behind", "behind", "profiles.focused.on"))
     repo = wave.parent / "repo"
     guide.write_text("# Revised\n")
     with ExitStack() as stack:
@@ -44,6 +43,7 @@ def test_history_changes_dispatch_to_layered_handlers_and_frontend(wave, fake_fr
     assert records == [event for event in events if event["seq"] >= records[0]["seq"]]
     assert records[0]["data"]["id"] == change["id"]
     assert records[1]["guide"] == "01"
+    assert json.loads((repo / "behind.json").read_text()) == records[1]
     log = (directory / "local/handlers.log").read_text()
     assert f"change:{repo}|change.recorded|" in log
     assert f"behind:{repo}|guide.behind|01" in log

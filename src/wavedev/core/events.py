@@ -60,9 +60,12 @@ def _apply(wave, name, gid, chat, data, ts, impl_entry=None):
         elif name in ("chat.prompt", "chat.idle"):
             record.update(status="idle" if name == "chat.idle" else "working", question=None)
         elif name == "chat.waiting":
-            question = data.get("question", {})
-            question = question if isinstance(question, dict) else {"text": question}
-            record.update(status="waiting", question=question | {"kind": data["kind"]})
+            # Claude follows ExitPlanMode with a permission Notification for the same pending plan.
+            if not (data["kind"] == "permission" and record["status"] == "waiting"
+                    and (record["question"] or {}).get("kind") == "plan"):
+                question = data.get("question", {})
+                question = question if isinstance(question, dict) else {"text": question}
+                record.update(status="waiting", question=question | {"kind": data["kind"]})
         elif name == "plan.proposed":
             record.update(status="waiting", question={"kind": "plan", "text": data.get("plan", "")})
         else:
