@@ -16,7 +16,7 @@ Delivery roadmap for `wavedev` v1.0 (M1–M10) and planned post-v1.0 milestones 
 | M6 | Reviews, triggers & outbound handlers | v1.0.0 | M2, M3, M4 | Done (2026-12-08) |
 | M7 | Spec closure, plan-send safety & harness config | v1.0.0 | M6 | Done (2026-12-13) |
 | M8 | Ephemeral `ask` queries | v1.0.0 | M5 | Done (2026-12-13) |
-| M9 | Schema versioning & mid-wave migration | v1.0.0 | M7 | Not started |
+| M9 | Schema versioning & mid-wave migration | v1.0.0 | M7 | Done (2026-12-13) |
 | M10 | Operational polish & v1.0.0 release gate | v1.0.0 | M7, M8, M9 | Not started |
 | M11 | Merger helper | Post-v1.0 | M10 | Not started |
 | M12 | Opt-in `consult_planner` worker tool | Post-v1.0 | M8, M10 | Not started |

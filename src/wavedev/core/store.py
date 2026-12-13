@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from . import WavedevError
+from . import WavedevError, migrate
 
 _after_unlock = ContextVar("after_unlock", default=None)
 
@@ -43,7 +43,7 @@ def after_unlock(callback):
 def read_json(path: Path, default=None):
     try:
         with path.open(encoding="utf-8") as stream:
-            return json.load(stream)
+            return migrate.load(path, json.load(stream))
     except FileNotFoundError:
         return default
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -55,7 +55,7 @@ def write_json(path: Path, data) -> None:
     tmp = NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", delete=False)
     try:
         with tmp:
-            json.dump(data, tmp, indent=2)
+            json.dump(migrate.dump(path, data), tmp, indent=2)
             tmp.write("\n")
             tmp.flush()
             os.fsync(tmp.fileno())
@@ -84,7 +84,7 @@ def last_jsonl(path: Path) -> dict | None:
                 return None
             start = _line_end(stream, end - 1)
             stream.seek(start)
-            return json.loads(stream.read(end - start))
+            return migrate.load_record(path, json.loads(stream.read(end - start)))
     except FileNotFoundError:
         return None
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -93,7 +93,7 @@ def last_jsonl(path: Path) -> dict | None:
 
 def append_jsonl(path: Path, record: dict) -> None:
     """Append under lock(wave); an unterminated tail is not a committed record."""
-    line = (json.dumps(record, separators=(",", ":")) + "\n").encode("utf-8")
+    line = (json.dumps({"v": migrate.CURRENT, **record}, separators=(",", ":")) + "\n").encode("utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as stream:
         end = stream.tell()
@@ -109,7 +109,7 @@ def append_jsonl(path: Path, record: dict) -> None:
 def read_jsonl(path: Path) -> list[dict]:
     try:
         with path.open("rb") as stream:
-            return [json.loads(line) for line in stream if line.endswith(b"\n")]
+            return [migrate.load_record(path, json.loads(line)) for line in stream if line.endswith(b"\n")]
     except FileNotFoundError:
         return []
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:

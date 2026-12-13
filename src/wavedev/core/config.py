@@ -5,6 +5,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from . import WavedevError
+from .migrate import load_config
 from .store import wavedev_dir
 
 RESERVED_META = {"status", "dropped_reason", "merged_into", "split_from", "depends_on"}
@@ -13,7 +14,7 @@ RESERVED_META = {"status", "dropped_reason", "merged_into", "split_from", "depen
 def _load(path) -> dict:
     try:
         with path.open("rb") as stream:
-            return tomllib.load(stream)
+            return load_config(path, tomllib.load(stream))
     except FileNotFoundError:
         return {}
     except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as exc:

@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-from .core import WavedevError, chats, config, git, mcp, store, tools, triggers, wave
+from .core import WavedevError, chats, config, git, mcp, migrate, store, tools, triggers, wave
 
 
 def _prepare_wave(path, repo, profile=None, session=None):
@@ -141,6 +141,7 @@ def main(argv=None) -> int:
     hook.add_argument("harness")
     hook.add_argument("native")
     command("mcp", "serve chat tools over stdio").add_argument("--chat", required=True)
+    command("migrate", "upgrade this wave's state files to the current schema")
     args = parser.parse_args(argv)
     cwd = Path.cwd()
     try:
@@ -186,6 +187,8 @@ def main(argv=None) -> int:
                 _open(path, args.target)
             elif name == "worktree":
                 print(git.remove_worktree(path, args.id, args.delete_branch))
+            elif name == "migrate":
+                print(f"migrated {migrate.migrate(path)} state files to schema {migrate.CURRENT}")
             elif name == "triggers" and params.pop("action") == "approve":
                 print(json.dumps(triggers.approve(path, args.id)))
             elif name == "findings":

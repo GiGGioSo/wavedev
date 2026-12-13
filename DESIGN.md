@@ -205,7 +205,8 @@ To allow clean upgrades (including mid-wave) while staying backward-compatible w
   - Missing `schema_version` on JSON state files is read as `v0` and upgraded in memory to the current schema.
   - A file with `schema_version > CURRENT` fails fast with an error naming the file and version, preventing silent corruption by an older binary.
   - New writes always stamp the current `schema_version`.
-  - `wavedev migrate` acquires the wave lock and atomically upgrades all `.wavedev/` state files in place (safe mid-wave).
+  - Readers hand callers the version-free payload (`schema_version` and `v` are stripped; `triggers`/`handles` unwrapped), so v0 and v1 files behave identically in memory.
+  - `wavedev migrate` (CLI only) acquires the wave lock, reads and validates every state file first, then rewrites each one atomically (temp file + rename) at the current schema. A newer file aborts before any write. Running chats keep working mid-wave because every reader accepts both versions. JSONL logs and TOML configs are not rewritten.
 
 ## 5. Config
 

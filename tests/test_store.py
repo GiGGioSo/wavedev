@@ -11,7 +11,7 @@ def test_json_replaces_without_disturbing_open_reader(tmp_path):
     write_json(path, {"version": 1})
     with path.open() as old:
         write_json(path, {"version": 2})
-        assert json.loads(old.read()) == {"version": 1}
+        assert json.loads(old.read())["version"] == 1
     assert read_json(path) == {"version": 2}
     assert list(path.parent.iterdir()) == [path]
 
