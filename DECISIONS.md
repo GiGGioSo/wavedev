@@ -1,6 +1,6 @@
-# wavedev (v2): decisions
+# wavedev (v1.0): decisions
 
-A fresh rewrite with a clean break from wavedev v1 (`~/work/wavedev`): no migration, and v1 waves finish on v1.
+A fresh, standalone v1.0 rewrite with a clean break from the initial v0.1 PoC (`~/work/wavedev`): no migration from the PoC, and PoC waves finish on the PoC.
 Open questions stay in the design chat until they are settled. This file records only settled decisions.
 
 ## Goal
@@ -20,10 +20,10 @@ An orchestrator that works with any harness, is easy to extend, and adapts to ea
 - Phase 1: a cleaner tool for the author and a few colleagues.
 - Later: a public repo that other developers can install.
 - Stack: Python ≥ 3.11, packaged with `pyproject.toml`, installable with `uv tool install` or `pipx`. The only runtime dependency is PyYAML, for guide front matter (YAML between `---` lines).
-- First milestone (v2.0) adapters:
+- First release (`v1.0`) adapters:
   - harnesses: claude, codex, omp
   - frontends: tmux, tern, none
-- Later: cursor-agent (harness), a GUI (frontend), GitHub (forge).
+- Later: a GUI (frontend), and (deferred) cursor-agent (harness), GitHub (forge).
 
 ## Architecture
 
@@ -67,7 +67,8 @@ An orchestrator that works with any harness, is easy to extend, and adapts to ea
 - Worker questions reach the planner by **pull**: the user asks the planner to help with a worker, and the planner fetches that worker's current question, guide, and status.
   - Each harness adapter decides how to read the question, structured where possible (questions plus options). If it can't, a built-in fallback reads the worker's screen.
 - Answers: the planner drafts an answer, the user approves it in the planner chat, and then the planner sends it to the worker. Nothing is sent without the user's approval.
-  - If the worker has a question form open, wavedev dismisses it and sends the answers as one normal message.
+  - If the worker has a question form open (`question.kind == "form"`), wavedev dismisses it and sends the answers as one normal message.
+  - Sending a message to a worker waiting on a proposed plan (`question.kind == "plan"`) or permission prompt (`question.kind == "permission"`) must **never** blindly dismiss or auto-approve it (harnesses differ — e.g. typing/Enter into an open `omp` plan review can auto-approve the plan). `send` refuses those states unless the user approves (`impl`) or handles them in the worker's terminal.
   - A profile may turn question forms off (`question_forms = false`; on by default).
 - When a guide changes while its worker is active, wavedev flags the worker as behind and offers to send the update (a diff plus the reason). It never sends the update on its own.
 
@@ -94,9 +95,9 @@ An orchestrator that works with any harness, is easy to extend, and adapts to ea
 
 ## Profiles (two levels)
 
-- **Chat profiles** are not tied to a role: any profile can serve any role (planner, manager, plan, impl, review, ask, …).
-  - Each sets the harness, model, prompt includes, skills, and native passthrough (args, env, files). The role's prompt template comes from the role.
-  - A wave profile picks exactly one chat profile per role.
+- **Chat profiles** are not tied to a role: any profile can serve any role (planner, manager, plan, impl, review, ask, …), so planning and implementing can use different models or harnesses.
+  - Each sets the harness, model, prompt includes, skills, native passthrough (`args`, `env`, `files`), and harness-specific native config overrides (`config`, merged into e.g. `omp.yml` for features like `prewalk`, Claude `settings.json` + custom user hooks, or Codex `-c` overrides). The role's prompt template comes from the role.
+  - A wave profile picks exactly one chat profile per role, and may include profile-scoped settings (`plan = false` to skip planning mode, `[[on]]` custom outbound hooks, etc.).
 - **Wave profiles**, a higher level:
   - Each holds wavedev settings and picks the chat profile for each role.
   - They express an overall way of working. Examples:
@@ -178,6 +179,7 @@ An orchestrator that works with any harness, is easy to extend, and adapts to ea
   - the report
   - the commit range: base commit, head, and commits
 - When a chat finishes or is closed, its harness transcript is exported into the wave (compressed). This can be turned off per wave.
+- **Schema versioning & mid-wave migration:** Every persisted state file carries an explicit `schema_version` (and append-only JSONL records carry optional `v`; config files support optional `schema_version`). Readers stay backward-compatible with older versions (upgrading cleanly in memory) and fail fast on newer unsupported versions; `wavedev migrate` provides an explicit atomic upgrade path, safe even mid-wave.
 
 ## Configuration
 
@@ -193,8 +195,13 @@ An orchestrator that works with any harness, is easy to extend, and adapts to ea
   8. command flags
 - The tmux/Tern session name is chosen when the wave is created. The default is one session per wave (`wave-{wave}`).
 
-## Future (not in v2.0)
+## Planned Post-v1.0
 
 - A merger chat, or some other helper, for conflicts when merging guide or wave branches.
+- An opt-in `consult_planner` worker tool (`consult_planner = false` by default, overridable per wave or per guide via front matter / `wavedev set`). Workers query a read-only **forked** copy of the planner (never the live planner session) so worker implementation chatter cannot pollute the planner's context window.
+- A standalone GUI frontend adapter.
+
+## Deferred (Out of Scope)
+
+- `cursor-agent` harness and GitHub forge adapter.
 - Automatic linting and similar checks driven by `file.edited`, through outbound handlers.
-- An opt-in `consult_planner` tool, where a worker asks a background copy of the planner.

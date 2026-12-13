@@ -1,4 +1,4 @@
-# wavedev v2: design
+# wavedev v1.0: design
 
 `DECISIONS.md` records *what* was decided and *why*. This document describes *how* it gets built. Points that were not explicitly decided in the design chat and still need review are marked **[review]**. Facts not yet checked on a live harness are marked **[verify]**.
 
@@ -191,6 +191,22 @@ commit:
 - With `--route each`, when `findings()` finishes the review, each non-empty `## <id>` section is sent to that guide's worker (re-entering `impl` and resuming its chat if closed); `## unrelated` is left for the user or manager.
 - Use `wavedev send <guide> --findings R<n>` to send a saved guide section manually.
 
+### 4.8 Schema versioning & migration
+
+To allow clean upgrades (including mid-wave) while staying backward-compatible when reading older files:
+
+- **Persisted JSON state files** carry `"schema_version": 1`:
+  - `.wavedev/wave.json`, `.wavedev/guides/NN.json`, `.wavedev/chats/<id>.json`, `.wavedev/reviews/R<n>.json`
+  - `.wavedev/triggers.json`: wrapped as `{"schema_version": 1, "triggers": [...]}` (bare array read as `v0`)
+  - `.wavedev/local/handles.json`: wrapped as `{"schema_version": 1, "handles": {...}}` (flat map read as `v0`)
+- **Append-only JSONL logs** (`events.jsonl`, `changes.jsonl`): records carry `"v": 1` (omitted treated as `v1`), allowing mixed-version entries across mid-wave upgrades without rewriting history.
+- **Config files** (`config.toml`, `wavedev.toml`, `~/.config/wavedev/config.toml`): optional top-level `schema_version = 1` (defaults to `1` when omitted).
+- **Read / write rules (`core/migrate.py`):**
+  - Missing `schema_version` on JSON state files is read as `v0` and upgraded in memory to the current schema.
+  - A file with `schema_version > CURRENT` fails fast with an error naming the file and version, preventing silent corruption by an older binary.
+  - New writes always stamp the current `schema_version`.
+  - `wavedev migrate` acquires the wave lock and atomically upgrades all `.wavedev/` state files in place (safe mid-wave).
+
 ## 5. Config
 
 Layers, from lowest to highest priority:
@@ -250,6 +266,7 @@ question_forms = true           # false: the adapter disables the harness's ques
 args = []                       # native passthrough
 env = {}
 files = {}                      # {"<relative name>": "@path or text"}: written to local/run/<chat>/; reference them as {files}/<relative name> inside args
+config = {}                     # harness-native config deep-merged at launch (e.g. omp.yml keys like prewalk, claude settings.json + custom hooks, codex -c overrides)
 
 [chats.cheap]
 harness = "claude"
@@ -340,9 +357,10 @@ NAME = "claude"
 CAPS = {"preset_session", "ask", "plan_mode", "question_forms", "plan_capture", "mcp"}
 
 def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
-    """mode: start | resume (ask: not in v2.0; adapters raise ValueError).
+    """mode: start | resume | ask.
     Returns Launch(argv, env, files). The adapter wires in its own hooks (to `wavedev hook <NAME> <native>`)
-    and the chat's tools (`chat.tools`, served by `chat.mcp_argv`). For mode="resume" with chat.phase == "impl",
+    and the chat's tools (`chat.tools`, served by `chat.mcp_argv`), deep-merging `chat.settings.get("config", {})`
+    into native harness config (preserving wavedev hooks). For mode="resume" with chat.phase == "impl",
     the adapter leaves plan mode itself."""
 
 def own_session(env: Mapping) -> str | None:
@@ -371,7 +389,7 @@ def setup() -> str:
 
 Hooks reach wavedev through `wavedev hook <harness> <native>`, with the payload on stdin or as an argument and `WAVEDEV_WAVE` (path to `<wave>/`) and `WAVEDEV_CHAT` in the environment. `local/run/<chat>.sh` wraps the harness command and calls `wavedev hook <harness> exit` when the process exits, emitting `chat.ended` uniformly across frontends. A hook never fails the agent: errors go to `local/hook-errors.log`.
 
-### v2.0 adapters
+### v1.0 adapters
 
 | | claude | codex | omp |
 |---|---|---|---|
@@ -434,7 +452,7 @@ Notes:
 - **Target resolution:** `target` accepts either a chat ID (`03-a`, `planner`, `R1`) or a guide ID (`03`, resolved to that guide's latest chat).
 - **`prune` and `reopen`:** `prune(chats?)` closes the specified chats (or idle/done worker chats when omitted), triggering transcript export; `reopen(target)` reopens a closed chat's pane/session.
 - **Recording an amend:** the planner edits guide files with its own edit tool, then calls `record_change`. That takes a version snapshot and writes the entry. An edit without a `record_change` call shows up as drift. Guides are free-form, so only reports and findings have their shape enforced.
-- **Dismissing an open form:** `send` to a chat whose `status = waiting` with `question.kind = form` first sends `dismiss_keys()`, then the message (template `answer.md`).
+- **Dismissing an open form & plan-review safety:** `send` to a chat whose `status = waiting` with `question.kind = form` first sends `dismiss_keys()`, then the message (template `answer.md`). When `question.kind` is `plan` or `permission`, `send` refuses instead of dismissing/typing — preventing harnesses (notably `omp`) from auto-approving a proposed plan on an incoming message. Use `impl` to approve a plan, or respond directly in the worker's terminal.
 - **The answer template** includes: "from the planner, approved by the user".
 - **User confirmation for `commit`:** the commit tool can't enforce it. The manager and planner prompts require showing `commit_propose` output and getting the user's OK first.
 
@@ -491,15 +509,14 @@ Notes:
 
 - **O1: codex hooks.** Decided: `wavedev setup codex` writes the hooks once into `~/.codex/hooks.json`. They do nothing unless `WAVEDEV_CHAT` is set, and the user trusts them once in `/hooks`.
 - **O2:** Settled: YAML front matter with PyYAML (§4.1); `sh` triggers created by agents need the user's approval (§4.6).
-- **O3:** The **[verify]** cells in §8. They get checked while building each adapter.
+- **O3:** The **[verify]** cells in §8 were checked live in M5. M7 adds live checks for plan-review `send` refusal/safety and `[chats.<name>.config]` native config deep-merge (`omp.yml` e.g. `prewalk`, Claude `settings.json` + custom hooks).
 
 ## 16. Build order
 
-1. Core: store, config and profiles, wave/guides, events, CLI `status`.
-2. claude + tmux: `plan`, `start`, hooks, MCP tools, `report`/`done`, `send`, `question`, notices.
-3. Version store and changes: snapshots, drift, `record_change`, behind, `--guide-update`.
-4. Git: base, commit claiming, patch, isolation and worktrees.
-5. omp, codex, tern, none; `up` adoption; transcript export.
-6. Reviews and findings, triggers, outbound handlers.
+Tracked with exit criteria in `ROADMAP.md`:
 
-Each step ends with a test run against fake harness and frontend adapters, the way v1's `fake_agent.py` works.
+1. **M1–M6 (Done):** Core store/config/wave/events/CLI, claude + tmux, version store & change audit, project git/commits/isolation, codex/omp/tern/none/`up`/transcripts, reviews/triggers/handlers.
+2. **M7–M10 (v1.0.0 release):** Spec closure (`set`, `layout`, plan-review `send` safety, harness-native profile config & custom hooks), ephemeral `ask`, schema versioning & `wavedev migrate`, operational polish (`doctor`, richer `status`, lint/CI, `README.md`, live dogfooding).
+3. **M11–M13 (Post-v1.0):** Merger helper, opt-in `consult_planner` (forked read-only planner query), standalone GUI frontend.
+
+Each milestone ends with a test run against fake harness and frontend adapters (the way the PoC's `fake_agent.py` worked).

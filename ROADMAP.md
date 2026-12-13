@@ -1,70 +1,96 @@
-# wavedev v2 Roadmap
+# wavedev v1.0 Roadmap
 
-Delivery roadmap for v2.0, derived from `DESIGN.md` §16. Each milestone ends with passing tests against fake harness and frontend adapters before moving on.
+Delivery roadmap for `wavedev` v1.0 (M1–M10) and planned post-v1.0 milestones (M11–M13). Each milestone ends with passing tests against fake harness and frontend adapters before moving on.
 
-**Maintenance rules:** Flip a milestone to `Done` (with date) only in the commit that satisfies its exit criteria and passes tests. Never reuse milestone IDs (insert `M2.5` or append `M7`; mark cut items `Dropped`). Prune detailed bullets of shipped milestones once stable.
+**Maintenance rules:** Flip a milestone to `Done` (with date) only in the commit that satisfies its exit criteria and passes tests. Never reuse milestone IDs (insert `M7.5` or append `M14`; mark cut items `Dropped`). Prune detailed bullets of shipped milestones once stable.
 
 ## Progress
 
-| ID | Milestone | Depends on | Status |
-|---|---|---|---|
-| M1 | Core foundation & `status` | — | Done (2026-11-27) |
-| M2 | Claude + tmux vertical slice | M1 | Done (2026-11-27) |
-| M3 | Version store & change audit | M1 | Done (2026-12-03) |
-| M4 | Project git, commits & isolation | M2 | Done (2026-12-04) |
-| M5 | Remaining adapters, `up` & transcripts | M2 | Done (2026-12-08) |
-| M6 | Reviews, triggers & outbound handlers | M2, M3, M4 | Done (2026-12-08) |
+| ID | Milestone | Release | Depends on | Status |
+|---|---|---|---|---|
+| M1 | Core foundation & `status` | v1.0.0 | — | Done (2026-11-27) |
+| M2 | Claude + tmux vertical slice | v1.0.0 | M1 | Done (2026-11-27) |
+| M3 | Version store & change audit | v1.0.0 | M1 | Done (2026-12-03) |
+| M4 | Project git, commits & isolation | v1.0.0 | M2 | Done (2026-12-04) |
+| M5 | Remaining adapters, `up` & transcripts | v1.0.0 | M2 | Done (2026-12-08) |
+| M6 | Reviews, triggers & outbound handlers | v1.0.0 | M2, M3, M4 | Done (2026-12-08) |
+| M7 | Spec closure, plan-send safety & harness config | v1.0.0 | M6 | Not started |
+| M8 | Ephemeral `ask` queries | v1.0.0 | M5 | Not started |
+| M9 | Schema versioning & mid-wave migration | v1.0.0 | M7 | Not started |
+| M10 | Operational polish & v1.0.0 release gate | v1.0.0 | M7, M8, M9 | Not started |
+| M11 | Merger helper | Post-v1.0 | M10 | Not started |
+| M12 | Opt-in `consult_planner` worker tool | Post-v1.0 | M8, M10 | Not started |
+| M13 | Standalone GUI frontend | Post-v1.0 | M10 | Not started |
 
 ---
 
-## M1 — Core foundation & `status`
-**Scope:** `DESIGN.md` §§2–5, §7 (`store`, `config`, `wave`, `guides`, `events`, `cli` `status`/`use`).
-**Exit criteria:**
-- `wavedev` installs cleanly via `uv`/`pipx` with `PyYAML` as the sole runtime dependency; `core/` has zero adapter imports.
-- 8-layer config + two-pass `[profiles.*]`/`[chats.*]` merge, `root = true` walk stop, `WAVEDEV_<PATH>` env parsing, and wave discovery (`--wave` → cwd walk → `<repo-git-dir>/wavedev`) work as specified.
-- File-locked atomic store reads/writes `wave.json`, `guides/NN.json`, `chats/*.json`, `events.jsonl`; `wavedev status` renders wave/guide state accurately (hiding dropped guides unless `--all`).
-
-## M2 — Claude + tmux vertical slice
-**Scope:** `DESIGN.md` §§6, 8–10, 14 (`chats`, `tools`, `mcp`, `prompts`, `adapters/harness/claude.py`, `adapters/frontend/tmux.py`).
-**Exit criteria:**
-- `wavedev plan`, `manager`, `start`, `impl`, `send`, `question`, `peek`, `prune`, `reopen` work end-to-end against fake adapters and live `claude` + `tmux`.
-- Role-scoped tools are served via stdio MCP (`wavedev mcp`); hooks (`wavedev hook claude …`) update chat/guide state and emit notices without failing the agent.
-- `report` and `done` enforce the done contract (including `code_changes = false`), and `local/run/<chat>.sh` emits `chat.ended` on process exit.
-
-## M3 — Version store & change audit
-**Scope:** `DESIGN.md` §§4.4, 11 (`history.py`, `record_change`, `why`, `changes`, `send --guide-update`).
-**Exit criteria:**
-- Separate `history.git` snapshots human-facing files only (allowlist `info/exclude`), takes a baseline snapshot on wave creation, and records `amend`/`add`/`split`/`merge`/`drop`/`index` with front-matter edits on `merge`/`drop`/`split`.
-- Unrecorded edits are detected as `drift` (`why: null`), attributed via `events.jsonl` `file.edited` or user, and resolvable via `wavedev why`.
-- Guides behind `seen.last_sent` are flagged in `status`, and `send --guide-update` delivers the diff + reasons and advances `seen.last_sent`.
-
-## M4 — Project git, commits & isolation
-**Scope:** `DESIGN.md` §§6, 12 (`git.py`, `commit_propose`, `commit`, `commits`, `worktree remove`).
-**Exit criteria:**
-- `base` and `isolation` lock on `impl` entry; `plan` → `impl` respawns/resumes into the new worktree when `isolation != "none"` or `roles.plan != roles.impl`.
-- `wave` and `guide` worktrees/branches (`wavedev/<wave>/wave`, `wavedev/<wave>/<id>`) are created with `.git/info/exclude` wiring and removed only via `wavedev worktree remove`.
-- `done` claims `base..HEAD` commits (with symmetric `shared_with` via `wavedev commits`) or writes `patches/NN.patch` when `commit.instruct = false`; `commit_propose` groups `file.edited` paths and flags shared files.
-
-## M5 — Remaining adapters, `up` & transcripts
-**Scope:** `DESIGN.md` §§8–9, 13 (`codex`, `omp` + `data/omp/wavedev.ts`, `tern`, `none`, `wavedev up`, transcript export).
-**Verify gates:** Live-check all `[verify]` items in `DESIGN.md` §8 (`codex` hooks/forms/apply_patch, `omp` plan events, `own_session` env vars).
-**Exit criteria:**
-- `codex` (`wavedev setup codex`), `omp` (extension hooks + native `registerTool`), `tern`, and `none` (`wavedev open`, refusing `send`) pass the shared adapter contract tests.
-- `wavedev up` adopts an existing session (with `--harness`/`--session` fallbacks).
-- Chat exit/prune exports compressed transcripts to `.wavedev/transcripts/` when `transcripts = true`.
-
-## M6 — Reviews, triggers & outbound handlers
-**Scope:** `DESIGN.md` §§4.6–4.7, 7, 10 (`triggers.py`, `review`, `findings`, `[[on]]` handlers).
-**Exit criteria:**
-- `review` builds `R<n>.diff` from done guides' commits/patches, gives the reviewer each guide's `seen.done` version, validates `findings` sections, and routes sections on `--route each`.
-- `when` / `triggers` / `cancel_trigger` / `triggers approve` work end-to-end: triggers remove under lock before detached spawn, cancel if all guides drop, and `triggers approve` refuses when `WAVEDEV_CHAT` is set.
-- Outbound `[[on]]` handlers run detached with event JSON on stdin and log to `local/handlers.log`.
+## Shipped Core (M1–M6)
+Completed and verified (166 passing tests across real `tmp_path`/git/`fcntl.flock` and boundary fakes):
+- **M1:** Store, 8-layer config + two-pass profile merge, wave discovery, guides, events, `status`/`use`.
+- **M2:** Claude + tmux vertical slice, stdio MCP tools, hooks, `report`/`done` (incl. `code_changes = false`), `local/run/<chat>.sh` exit hook.
+- **M3:** Separate `history.git` version store, drift detection + `events.jsonl` attribution, `record_change`/`why`/`changes`, `send --guide-update`.
+- **M4:** Project git base/isolation locking, `wave`/`guide` worktrees & branches (`wavedev/<wave>/wave`, `wavedev/<wave>/<id>`), commit claiming, patches, `commit_propose`/`commit`/`commits`.
+- **M5:** `codex` (`setup codex`), `omp` (`data/omp/wavedev.ts`), `tern`, `none` (`open`), `up` session adoption, transcript export, live `[verify]` checks.
+- **M6:** `review` (`R<n>.diff`, `seen.done` snapshots, `findings` validation, `--route each`), one-shot triggers (`when`/`triggers`/`cancel_trigger`/`approve` with `WAVEDEV_CHAT` gate), detached `[[on]]` outbound handlers.
 
 ---
 
-## Out of Scope (Post-v2.0)
-Deferred per `DECISIONS.md` (do not implement in v2.0):
-- `cursor-agent` harness, standalone GUI frontend, GitHub forge adapter.
-- Merger chat / conflict resolution helper.
-- Automatic linting via `file.edited` handlers.
-- Opt-in `consult_planner` worker tool.
+## v1.0.0 Release Milestones
+
+### M7 — Spec closure, plan-send safety & harness config
+**Scope:** `DESIGN.md` §§4.2, 5, 8–10, 14 (`tools.py`, `cli.py`, `chats.py`, `config.py`, `tmux.py`, `tern.py`, `claude.py`, `codex.py`, `omp.py`, `data/prompts/{planner,manager}.md`).
+**Exit criteria:**
+- `set(guide, key, value)` works via tool and CLI: writes `guides/NN.json` `overrides` + `settings_history`, validates keys, and refuses changing `isolation` once `impl` has started.
+- `layout` works via tool and CLI, with `layout()` implemented in `tmux` and `tern` adapters.
+- `send` only auto-dismisses open question forms (`question.kind == "form"`); it refuses when `question.kind` is `"plan"` or `"permission"` so pending plans (notably in `omp` and `claude`) are never auto-approved by an incoming message. Verified live on `omp` and `claude`.
+- `[chats.<name>.config]` deep-merges harness-native settings at launch without clobbering wavedev wiring: `omp.yml` (e.g. `prewalk`), Claude `settings.json` (merging user custom `hooks` alongside wavedev hooks), and Codex `-c` overrides. Split `plan`/`impl` models, `plan = false`, and profile-scoped `[[on]]` custom hooks are verified end-to-end.
+- Shipped `planner.md`/`manager.md` prompts cover all v1.0 tools (`review`, `when`, `triggers`, `cancel_trigger`, `set`, `layout`); `events` and `record_change` are exposed on the CLI.
+
+### M8 — Ephemeral `ask` queries
+**Scope:** `DESIGN.md` §§1, 8, 10, 14 (`claude.py`, `codex.py`, `omp.py`, `chats.py`, `tools.py`, `cli.py`, `data/prompts/ask.md`).
+**Exit criteria:**
+- `mode="ask"` runs read-only, non-mutating forked queries on `claude` (`-p --resume --fork-session`), `codex` (`exec fork --ephemeral`), and `omp` (`-p --fork`), leaving the target chat's live context untouched.
+- `ask(target, question)` works via MCP/omp tools and CLI, returning the answer text cleanly and failing cleanly on closed/unstarted chats without a session.
+
+### M9 — Schema versioning & mid-wave migration
+**Scope:** `DESIGN.md` §4.8 (`core/migrate.py`, `store.py`, `wave.py`, `guides.py`, `chats.py`, `reviews.py`, `triggers.py`, `events.py`, `history.py`, `config.py`, `cli.py`).
+**Exit criteria:**
+- Persisted JSON state files (`wave.json`, `guides/NN.json`, `chats/*.json`, `reviews/*.json`, `triggers.json`, `local/handles.json`) stamp `"schema_version": 1`; append-only JSONL logs (`events.jsonl`, `changes.jsonl`) stamp `"v": 1`; TOML configs accept optional `schema_version = 1`.
+- Readers stay backward-compatible with pre-versioned (`v0`) waves/files by upgrading in memory, and fail fast with a clear error when encountering a `schema_version` newer than supported.
+- `wavedev migrate` acquires the wave lock and atomically upgrades all `.wavedev/` state files in place, proven safe mid-wave in tests (active chats, pending triggers, in-flight guides, mixed-version JSONL logs).
+
+### M10 — Operational polish & v1.0.0 release gate
+**Scope:** CLI ergonomics, tooling, docs, packaging (`cli.py`, `wave.py`, `pyproject.toml`, `AGENTS.md`, `README.md`).
+**Exit criteria:**
+- `wavedev doctor` verifies prerequisites (`git`, configured frontend `tmux`/`tern`, configured harness binaries, Codex hook trust status) and reports actionable fixes.
+- `wavedev status` surfaces open reviews, pending `sh` triggers (with approve hint), and active waiting questions alongside guide progress.
+- `ruff` check is configured in `pyproject.toml`, documented in `AGENTS.md`, and wired into CI; stray repo artifacts (`wavedev.zip`) are removed.
+- `README.md` covers installation (`uv tool install` / `pipx`), quickstart, profiles/hooks/harness config, and migration; live dogfood run passes and `v1.0.0` is tagged.
+
+---
+
+## Post-v1.0 Roadmap
+
+### M11 — Merger helper
+**Scope:** Post-v1.0 worktree/branch merge-back workflow (`DECISIONS.md` Planned Post-v1.0).
+**Exit criteria:**
+- Guided merger helper or merger chat assists with resolving conflicts when merging `wavedev/<wave>/wave` or `wavedev/<wave>/<id>` branches back, without violating wavedev's explicit-removal and no-auto-merge principles.
+
+### M12 — Opt-in `consult_planner` worker tool
+**Scope:** Worker-to-planner consultation (`DECISIONS.md` Planned Post-v1.0; builds on M8 `ask`).
+**Exit criteria:**
+- Controlled by `consult_planner = false` (default off), overridable per wave, profile, guide front matter, or `wavedev set`; workers cannot enable it themselves.
+- When enabled for a guide, workers receive `consult_planner(question)`, which queries a read-only **forked** copy of the planner session (zero context pollution in the live planner chat) and emits a `planner.consulted` audit event.
+
+### M13 — Standalone GUI frontend
+**Scope:** Dedicated desktop/GUI frontend adapter implementing `DESIGN.md` §9 (`DECISIONS.md` Architecture).
+**Exit criteria:**
+- GUI frontend implements the §9 adapter interface (`open`, `respawn`, `alive`, `type_text`, `keys`, `capture`, `close`, `status`, `layout`) and passes the shared frontend contract tests.
+
+---
+
+## Out of Scope (Deferred)
+Not scheduled; do not implement unless promoted to a milestone:
+- `cursor-agent` harness adapter.
+- GitHub forge adapter.
+- Automatic linting driven by `file.edited` handlers.

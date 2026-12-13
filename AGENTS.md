@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`wavedev` v2 — file-based, daemonless orchestrator for parallel agent chats.
+`wavedev` v1.0 — file-based, daemonless orchestrator for parallel agent chats.
 
 ## Source of Truth
 - `DECISIONS.md` (what/why) and `DESIGN.md` (how). If they disagree, `DECISIONS.md` wins.
@@ -11,7 +11,7 @@
 - **Layering:** `src/wavedev/core/` must never import `src/wavedev/adapters/` or harness/frontend specifics. Adapters plug in through the §8/§9 interfaces.
 - **State split:** Machine-local data (pane handles, run scripts, locks, logs, harness source `transcript_path`) goes in `.wavedev/local/` only. Shareable files stay portable.
 - **Front matter:** Wavedev writes only `status`, `dropped_reason`, `merged_into`, `split_from` to guide YAML front matter (line-level edits preserving comments). Per-guide runtime overrides (`set`) go in `guides/NN.json`.
-- **No v1 migration:** Clean break from v1; do not add v1 compatibility shims.
+- **No PoC migration:** Clean break from the v0.1 PoC (`~/work/wavedev`); do not add PoC compatibility shims. For v1.0+ format evolution, use explicit `schema_version` migrations (`DESIGN.md` §4.8).
 
 ## Commands
 - Focused run while iterating: `uv run pytest tests/<file>.py`
