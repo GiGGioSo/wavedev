@@ -10,8 +10,11 @@ Requires Python ≥ 3.11 and `git`. From a checkout:
 
 ```sh
 uv tool install .      # or: pipx install .
+wavedev skills install # install wavedev-onboarding and wavedev-adapter skills
 wavedev doctor         # checks git, the frontend, harness binaries, Codex hook trust
 ```
+
+Then ask your agent (Claude Code, Codex, or omp) to help set up wavedev — the `wavedev-onboarding` skill explains how it works, generates your config, and points to `wavedev-adapter` if you want a custom frontend or harness adapter.
 
 For Codex, register the hooks once, then trust them in Codex `/hooks`:
 

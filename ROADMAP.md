@@ -21,6 +21,7 @@ Delivery roadmap for `wavedev` v1.0 (M1–M10) and planned post-v1.0 milestones 
 | M11 | Merger helper | Post-v1.0 | M10 | Not started |
 | M12 | Opt-in `consult_planner` worker tool | Post-v1.0 | M8, M10 | Not started |
 | M13 | Standalone GUI frontend | Post-v1.0 | M10 | Not started |
+| M14 | Extension / integration adapters (clarify scope first) | Post-v1.0 | M10 | Not started |
 
 ---
 
@@ -87,10 +88,17 @@ Completed and verified (166 passing tests across real `tmp_path`/git/`fcntl.floc
 **Exit criteria:**
 - GUI frontend implements the §9 adapter interface (`open`, `respawn`, `alive`, `type_text`, `keys`, `capture`, `close`, `status`, `layout`) and passes the shared frontend contract tests.
 
+### M14 — Extension / integration adapters
+**Before building:** Clarify with the user what they want built first — exact target integrations (e.g. Notion, Linear, GitHub), whether they need ordered event sync, role-scoped agent tools, CLI commands, or a combination.
+**Scope:** Daemonless third adapter kind (e.g. `adapters/extension/<name>.py`) alongside `harness` and `frontend`, keeping `core/` tracker/forge-agnostic.
+**Exit criteria:**
+- Extension adapters subscribe to `events.jsonl` via a monotonic `seq` cursor (ordered catch-up and retry without a background daemon) and keep their own state isolated under `.wavedev/ext/<name>.json`.
+- Optional role-scoped tool contributions, `setup()`, and `doctor()` hooks integrate cleanly with `tools.py` / MCP / `omp` and `wavedev doctor`.
+- Ships with at least one verified integration matching the user's clarified target, without adding runtime dependencies to `wavedev`.
+
 ---
 
 ## Out of Scope (Deferred)
 Not scheduled; do not implement unless promoted to a milestone:
 - `cursor-agent` harness adapter.
-- GitHub forge adapter.
 - Automatic linting driven by `file.edited` handlers.

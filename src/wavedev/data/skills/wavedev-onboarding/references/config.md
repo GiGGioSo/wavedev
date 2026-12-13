@@ -1,0 +1,145 @@
+# wavedev Config Reference
+
+## Priority Layers (lowest → highest)
+1. Shipped `defaults.toml`
+2. `~/.config/wavedev/config.toml`
+3. `wavedev.toml` walking up from the wave dir (nearest wins; walk stops at `$HOME` or a file with `root = true`, which is stripped before merging)
+4. `<wave>/.wavedev/config.toml`
+5. Guide YAML front matter (excluding reserved keys: `status`, `dropped_reason`, `merged_into`, `split_from`, `depends_on`)
+6. Per-guide runtime overrides (`wavedev set <guide> <key> <value>`, stored in `guides/NN.json`; allowed keys: `plan`, `code_changes`, `isolation`, `profile`, `commit.instruct`)
+7. `WAVEDEV_<PATH>` env vars (`__` nests, e.g. `WAVEDEV_COMMIT__INSTRUCT=false`)
+8. CLI flags
+
+**Two-pass merge:** `[profiles.*]` and `[chats.*]` definitions merge across all layers first (dicts deep-merge; lists replace, except `[[on]]` appends). Then layers 1→8 apply in order, expanding `profile = "<name>"` *under* that layer's own explicit keys.
+
+## Keys & Shipped Defaults
+
+```toml
+schema_version = 1
+
+frontend = "tmux"                          # tmux | tern | none | <custom adapter>
+session = "wave-{wave}"                    # {wave} = wave.json id (defaults to wave dir name)
+repo = ""                                  # project repo path; "" = cwd when wave is created
+add_dirs = []                              # extra directories passed to harnesses
+adapters_path = []                         # extra dirs searched for {harness,frontend}/*.py
+plan = true                                # false: `start` enters `impl` directly
+code_changes = true                        # false: operational guide; done allows 0 commits / empty patch
+isolation = "none"                         # none | wave | guide (git worktrees)
+worktrees_dir = "{repo}/.wavedev-worktrees/{wave}"
+history_dir = ".wavedev/history.git"
+transcripts = true
+share_transcripts = true                   # false: .wavedev/.gitignore also ignores transcripts/
+profile = "default"
+
+[commit]
+instruct = true                            # true: require claimed commits at done; false: save patch
+rules = ""                                 # inline text or "@/abs/path/to/rules.md"
+
+[notify]
+manager = true                             # send [wavedev] notices to manager pane
+events = ["guide.done", "review.done", "trigger.fired", "trigger.failed"]
+
+# Outbound handlers (run via `sh -c` in repo, outside harness sandbox, event JSON on stdin):
+# [[on]]
+# event = "guide.done"                     # fnmatch glob: "guide.*", "claude.*"
+# run = "ntfy publish wave '{guide} done'" # {guide} is two-digit guide ID or empty
+
+[profiles.default.roles]
+planner = "default"
+manager = "cheap"
+plan = "default"
+impl = "default"
+review = "default"
+ask = "default"
+
+[chats.default]
+harness = "claude"                         # claude | codex | omp | <custom adapter>
+model = "opus:high"                        # "<model>" or "<model>:<effort>"
+include = []                               # ["@/abs/path/to/file.md"] appended to role prompt
+prompt = ""                                # "@/abs/path/to/template.md" replaces role prompt
+question_forms = true                      # false disables harness question-form tool
+args = []                                  # extra CLI args (before `--`); supports {files}/<name>
+env = {}                                   # extra env vars; supports {files}/<name>
+files = {}                                 # {"rel.json": "@/abs/path or text"} written to local/run/<chat>/
+config = {}                                # deep-merged into native harness config at launch
+
+[chats.cheap]
+harness = "claude"
+model = "haiku"
+```
+
+## Pitfalls to Avoid
+- **`@path` does NOT expand `~`:** `prompts.py` resolves `@path` via `wave / path`. In `~/.config/wavedev/config.toml`, always use **absolute paths** (`@/Users/alice/...`), never `@~/...`. Relative `@rules.md` only works for wave-local files.
+- **Keep configs minimal:** Only write keys that differ from `defaults.toml` (plus `schema_version = 1`).
+- **Native `config` deep-merge (`chats.<name>.config`):**
+  - **Claude:** merged into launch `settings.json`; user `config.hooks` lists are preserved alongside wavedev's hooks.
+  - **Codex:** flattened into `-c key=value` overrides.
+  - **omp:** merged into launch `omp.yml` (e.g. `prewalk = false`, `modelProviderOrder`, etc.); `[harness.omp.providers]` also sets per-model-family provider order.
+- **Trust boundary:** `[[on]]` handlers run unattended outside harness sandboxes. Never copy untrusted commands into `[[on]]`.
+- **Prompt template overrides:** Place `<role>.md` in `<wave>/.wavedev/prompts/`, `<dir>/wavedev-prompts/`, or `~/.config/wavedev/prompts/` to override shipped role templates without touching `chats.<name>.prompt`.
+
+## Recipes
+
+### 1. Minimal Single-Harness (`~/.config/wavedev/config.toml`)
+```toml
+schema_version = 1
+frontend = "tmux"
+
+[chats.default]
+harness = "claude"
+model = "opus:medium"
+
+[chats.cheap]
+harness = "claude"
+model = "haiku"
+```
+
+### 2. Multi-Harness Split Roles + Native Harness Config
+```toml
+schema_version = 1
+frontend = "tern"
+isolation = "guide"
+
+[profiles.default.roles]
+planner = "claude-deep"
+manager = "cheap"
+plan = "claude-deep"
+impl = "codex-impl"
+review = "claude-deep"
+ask = "claude-fast"
+
+[profiles.fast]
+plan = false
+isolation = "none"
+
+[profiles.fast.roles]
+impl = "omp-fast"
+
+[chats.claude-deep]
+harness = "claude"
+model = "opus:high"
+include = ["@/Users/you/.config/wavedev/rules/coding.md"]
+
+[chats.claude-fast]
+harness = "claude"
+model = "sonnet:medium"
+
+[chats.codex-impl]
+harness = "codex"
+model = "gpt-5.5:high"
+
+[chats.omp-fast]
+harness = "omp"
+model = "sonnet:medium"
+config = { prewalk = false }
+```
+
+### 3. Project-Level `wavedev.toml`
+```toml
+schema_version = 1
+root = true
+isolation = "wave"
+
+[commit]
+rules = "@/Users/you/src/myproject/docs/commit-rules.md"
+```

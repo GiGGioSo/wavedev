@@ -7,6 +7,7 @@ from pathlib import Path
 
 from wavedev import cli
 from wavedev.core import guides, store
+from wavedev.core import wave as wave_mod
 
 
 def test_status_and_active_wave(tmp_path, monkeypatch, capsys):
@@ -262,3 +263,80 @@ def test_record_change_attributes_merge_to_manager(wave, monkeypatch, capsys):
     change = json.loads(capsys.readouterr().out)
     assert change["by"] == {"chat": "manager"} and change["merged_into"] == "01"
     assert guides.lookup(wave, "2").status == "dropped"
+
+
+def test_skills_path_and_install(tmp_path, monkeypatch, capsys):
+    assert cli.main(["skills", "path"]) == 0
+    bundled = Path(capsys.readouterr().out.strip())
+    for name in ("wavedev-onboarding", "wavedev-adapter"):
+        meta, _ = wave_mod.parse_front_matter((bundled / name / "SKILL.md").read_text(encoding="utf-8"))
+        assert meta["name"] == name and meta.get("description")
+
+    custom = tmp_path / "custom-skills"
+    assert cli.main(["skills", "install", "--dir", str(custom)]) == 0
+    capsys.readouterr()
+    assert (custom / "wavedev-onboarding/references/config.md").is_file()
+    assert (custom / "wavedev-adapter/references/contracts.md").is_file()
+    # Re-install refreshes cleanly and removes stale files inside bundled skill dirs.
+    stale = custom / "wavedev-onboarding/stale.txt"
+    stale.write_text("old", encoding="utf-8")
+    unrelated = custom / "my-other-skill/SKILL.md"
+    unrelated.parent.mkdir()
+    unrelated.write_text("keep", encoding="utf-8")
+    assert cli.main(["skills", "install", "--dir", str(custom)]) == 0
+    capsys.readouterr()
+    assert not stale.exists() and unrelated.read_text(encoding="utf-8") == "keep"
+
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    assert cli.main(["skills", "install"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert str(home / ".agents/skills/wavedev-onboarding") in lines
+    assert str(home / ".claude/skills/wavedev-adapter") in lines
+    assert not (home / ".codex").exists()
+
+
+def test_user_adapter_setup_and_custom_doctor(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "home"
+    adapters = home / ".config/wavedev/adapters"
+    (adapters / "harness").mkdir(parents=True)
+    (adapters / "frontend").mkdir(parents=True)
+    (adapters / "harness/custom-api.py").write_text(
+        'NAME = "custom-api"\nCAPS = set()\n'
+        'def setup(): return "custom configured"\n'
+        'def doctor():\n'
+        '    import os\n'
+        '    return [] if os.environ.get("CUSTOM_TOKEN") else ["missing CUSTOM_TOKEN"]\n',
+        encoding="utf-8",
+    )
+    (adapters / "frontend/custom-ui.py").write_text(
+        'NAME = "custom-ui"\nCAPS = set()\n'
+        'def doctor(): return []\n',
+        encoding="utf-8",
+    )
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "wavedev.toml").write_text(
+        'root = true\nfrontend = "custom-ui"\n'
+        '[chats.default]\nharness = "custom-api"\n[chats.cheap]\nharness = "custom-api"\n',
+        encoding="utf-8",
+    )
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "git").write_text("#!/bin/sh\n")
+    (bin_dir / "git").chmod(0o755)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.delenv("CUSTOM_TOKEN", raising=False)
+    monkeypatch.chdir(project)
+
+    assert cli.main(["setup", "custom-api"]) == 0
+    assert "custom configured" in capsys.readouterr().out
+    assert cli.main(["doctor"]) == 1
+    assert "missing CUSTOM_TOKEN" in capsys.readouterr().out
+    monkeypatch.setenv("CUSTOM_TOKEN", "ok")
+    assert cli.main(["doctor"]) == 0
+    assert "ok" in capsys.readouterr().out
+
+

@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import sys
+from importlib.resources import as_file, files
 from pathlib import Path
 
 from .core import (
@@ -56,9 +57,11 @@ def _doctor(cwd, wave_arg):
     cfg = config.resolve(path)
     problems = [] if shutil.which("git") else ["git not found on PATH: install git"]
     if cfg["frontend"] != "none":
-        binary = chats.load_adapter("frontend", cfg["frontend"], cfg, path).NAME
-        if not shutil.which(binary):
-            problems.append(f"frontend {binary} not found on PATH: install it or set frontend = \"none\"")
+        adapter = chats.load_adapter("frontend", cfg["frontend"], cfg, path)
+        if hasattr(adapter, "doctor"):
+            problems.extend(adapter.doctor())
+        elif not shutil.which(adapter.NAME):
+            problems.append(f"frontend {adapter.NAME} not found on PATH: install it or set frontend = \"none\"")
     harnesses = set()
     for role, name in cfg["roles"].items():
         if name not in cfg["chats"]:
@@ -67,15 +70,43 @@ def _doctor(cwd, wave_arg):
             harnesses.add(cfg["chats"][name]["harness"])
     for name in sorted(harnesses):
         adapter = chats.load_adapter("harness", name, cfg, path)
-        if not shutil.which(adapter.NAME):
-            problems.append(f"harness {adapter.NAME} not found on PATH: install it or pick another harness")
-        elif hasattr(adapter, "doctor"):
+        if hasattr(adapter, "doctor"):
             problems.extend(adapter.doctor())
+        elif not shutil.which(adapter.NAME):
+            problems.append(f"harness {adapter.NAME} not found on PATH: install it or pick another harness")
     for problem in problems:
         print(f"FAIL {problem}")
     print(f"checked git, frontend {cfg['frontend']}, harnesses {', '.join(sorted(harnesses))}: "
           + (f"{len(problems)} problem(s)" if problems else "ok"))
     return 1 if problems else 0
+
+
+def _skills(action: str, directory: Path | None) -> int:
+    source_ref = files("wavedev") / "data" / "skills"
+    if action == "path":
+        print(source_ref)
+        return 0
+    if directory is not None:
+        targets = [directory.expanduser().resolve()]
+    else:
+        home = Path.home()
+        targets = [home / ".agents/skills"]
+        for dot in (".claude", ".codex"):
+            if (home / dot).is_dir():
+                targets.append(home / dot / "skills")
+    with as_file(source_ref) as source:
+        skills = sorted(p for p in source.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
+        for target in targets:
+            target.mkdir(parents=True, exist_ok=True)
+            for skill in skills:
+                dest = target / skill.name
+                if dest.is_symlink() or dest.is_file():
+                    dest.unlink()
+                elif dest.exists():
+                    shutil.rmtree(dest)
+                shutil.copytree(skill, dest)
+                print(dest)
+    return 0
 
 
 def _tool(args):
@@ -123,6 +154,10 @@ def main(argv=None) -> int:
     command("open", "run a chat in this terminal").add_argument("target")
     command("doctor", "check prerequisites for this wave's config")
     command("setup", "configure a harness for wavedev").add_argument("harness")
+    skills = command("skills", "install or locate bundled onboarding and adapter skills").add_subparsers(dest="action", required=True)
+    skills_install = skills.add_parser("install", parents=[common], help="install bundled skills for your agent harnesses")
+    skills_install.add_argument("--dir", type=Path)
+    skills.add_parser("path", parents=[common], help="print path to bundled skills directory")
     tool = command("tool", "list or call chat tools")
     tool.add_argument("name", nargs="?")
     mode = tool.add_mutually_exclusive_group(required=True)
@@ -203,10 +238,13 @@ def main(argv=None) -> int:
         elif args.command == "doctor":
             return _doctor(cwd, getattr(args, "wave", None))
         elif args.command == "setup":
-            adapter = chats.load_builtin("harness", args.harness)
+            # Only trusted user adapters (~/.config/wavedev/adapters) and built-ins; never wave adapters_path.
+            adapter = chats.load_adapter("harness", args.harness, {}, cwd)
             if not hasattr(adapter, "setup"):
                 raise WavedevError(f"{args.harness} needs no setup")
             print(adapter.setup())
+        elif args.command == "skills":
+            return _skills(args.action, getattr(args, "dir", None))
         elif args.command in ("plan", "up"):
             path = args.wave_dir.resolve()
             if args.command == "up":

@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import sys
 import tomllib
 from collections.abc import Mapping
@@ -82,6 +83,8 @@ def setup() -> str:
 
 
 def doctor() -> list[str]:
+    if not shutil.which(NAME):
+        return [f"harness {NAME} not found on PATH: install it or pick another harness"]
     path = _home() / "hooks.json"
     try:
         hooks = json.loads(_contents(path) or b"{}").get("hooks", {})
