@@ -1,0 +1,53 @@
+# Subagents for implementing DESIGN.md. Launch omp from this directory.
+# Picks are the Artificial Analysis Pareto as of 2026-11-25: native-harness Coding
+# Agent Index, then Intelligence Index where the job is reading rather than editing.
+# Cursor models are unused. Grok 4.7 extra-high scores 41.6 at $15/task; GPT-6.2 Sol
+# medium scores 45.4 at $0.57. Composer has no current AA row.
+#
+# One step down from the previous efforts. Sol low (37.2) and Opus high
+# (intelligence 51.8 vs 57.5 at extra-high) are cliffs, so those stay put.
+# Coding index / cost / time:
+#   Opus 5.5 extra-high   intelligence 57.5 at $6.05, 16m (max was 59.1 at $10.04, 25m)
+#   Astra medium          49.1   $1.20   12m   high is 52.3 at $2.37
+#   Astra high            52.3   $2.37   16m   extra-high is 53.1 at $3.20
+#   Sol medium            45.4   $0.57    8m   high is 47.5 at $0.76
+modelRoles:
+  # Implementation. Bulk of the tokens.
+  wd_impl: openai-codex/gpt-6.2-astra:medium
+  # Read-only exploration.
+  wd_scout: openai-codex/gpt-6.2-sol:medium
+  # Mechanical edits. Already at medium; low loses 8 coding points.
+  wd_mech: openai-codex/gpt-6.2-sol:medium
+  # Correctness review. Opus extra-high, not max.
+  wd_review: anthropic/claude-opus-5-5:xhigh
+  # Security pass, other lab.
+  wd_security: openai-codex/gpt-6.2-astra:high
+
+task:
+  agentModelOverrides:
+    task: "@wd_impl"
+    scout: "@wd_scout"
+    sonic: "@wd_mech"
+    reviewer: "@wd_review"
+    security-reviewer: "@wd_security"
+  # off: a handoff would follow the global smol role (Sonnet 5.5 low).
+  agentPrewalk:
+    task: "off"
+    scout: "off"
+    sonic: "off"
+    reviewer: "off"
+    security-reviewer: "off"
+
+retry:
+  # One cheaper peer on the same set. No Fable, no Grok.
+  fallbackChains:
+    wd_impl:
+      - openai-codex/gpt-6.2-sol:high
+    wd_scout:
+      - openai-codex/gpt-6.2-sol:low
+    wd_mech:
+      - openai-codex/gpt-6.2-sol:low
+    wd_review:
+      - openai-codex/gpt-6.2-astra:high
+    wd_security:
+      - openai-codex/gpt-6.2-sol:high
