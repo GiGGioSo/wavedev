@@ -223,4 +223,16 @@ def status_text(wave: Path, show_all: bool = False) -> str:
         if change["why"] is None:
             author = change["by"].get("chat", "user")
             lines.append(f"reason missing: {change['id']} {','.join(change['guides'])} (by {author})")
+    for path in sorted((directory / "reviews").glob("R*.json"), key=lambda p: int(p.stem[1:])):
+        review = store.read_json(path)
+        if review["status"] == "open":
+            lines.append(f"review open: {review['id']} {','.join(review['guides'])} (chat {review['chat']})")
+    for trigger in store.read_json(directory / "triggers.json", []):
+        if trigger.get("pending"):
+            lines.append(f"trigger pending: {trigger['id']} sh: {trigger['sh']} "
+                         f"(approve: wavedev triggers approve {trigger['id']})")
+    for path in sorted((directory / "chats").glob("*.json")):
+        chat = store.read_json(path)
+        if chat["status"] == "waiting" and chat.get("question"):
+            lines.append(f"question: {chat['id']} {chat['question']['kind']} (wavedev question {chat['id']})")
     return "\n".join(lines)

@@ -381,6 +381,9 @@ def transcript(chat: Chat, transcript_path: str | None) -> Path | None:
 
 def setup() -> str:
     """Optional one-time machine setup, run by `wavedev setup <harness>` (codex only)."""
+
+def doctor() -> list[str]:
+    """Optional machine checks for `wavedev doctor`; one actionable problem per item (codex only)."""
 ```
 
 `Chat` carries:
@@ -455,6 +458,8 @@ There is one implementation (`core/tools.py`), with three ways to reach it: MCP 
 
 Notes:
 - **Target resolution:** `target` accepts either a chat ID (`03-a`, `planner`, `R1`) or a guide ID (`03`, resolved to that guide's latest chat).
+- **`status` extras:** after guide rows, `status` lists missing change reasons, open reviews, pending `sh` triggers (with the `wavedev triggers approve <id>` hint), and chats waiting on a question (`kind`).
+- **`wavedev doctor` (CLI only):** checks `git`, the configured frontend binary (skipped for `none`), the harness binary of every role's chat, and adapter-specific checks via an optional harness `doctor() -> list[str]` (Codex: wavedev hooks present in `~/.codex/hooks.json` and trusted in `config.toml` `hooks.state`; only trust presence is checked, not a stale hash). Prints one `FAIL <problem>: <fix>` line per problem and exits 1 if any.
 - **`prune` and `reopen`:** `prune(chats?)` closes the specified chats (or idle/done worker chats when omitted), triggering transcript export; `reopen(target)` reopens a closed chat's pane/session.
 - **Recording an amend:** the planner edits guide files with its own edit tool, then calls `record_change`. That takes a version snapshot and writes the entry. An edit without a `record_change` call shows up as drift. Guides are free-form, so only reports and findings have their shape enforced.
 - **Dismissing an open form & plan-review safety:** `send` to a chat whose `status = waiting` with `question.kind = form` first sends `dismiss_keys()`, then the message (template `answer.md`). When `question.kind` is `plan` or `permission`, `send` refuses instead of dismissing/typing — preventing harnesses (notably `omp`) from auto-approving a proposed plan on an incoming message. Use `impl` to approve a plan, or respond directly in the worker's terminal.

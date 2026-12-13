@@ -2,7 +2,7 @@ import json
 from importlib.metadata import version
 from pathlib import Path
 
-from . import WavedevError, chats, tools
+from . import chats, tools
 
 
 def _error(code, message):

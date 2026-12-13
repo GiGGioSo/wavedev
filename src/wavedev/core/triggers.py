@@ -4,7 +4,6 @@ from datetime import UTC, datetime
 from . import WavedevError, events, guides, runner, store
 from .wave import load_guides
 
-
 _STATEFUL = {"guide.done", "plan.approved", "review.done"}
 
 

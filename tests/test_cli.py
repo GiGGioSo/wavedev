@@ -152,6 +152,64 @@ def test_status_catches_drift_and_why_resolves_it(wave, capsys):
     assert f"reason missing: {drift['id']}" not in run("status")
 
 
+def test_status_surfaces_open_reviews_pending_triggers_and_questions(wave, capsys):
+    directory = wave / ".wavedev"
+    (wave / "01_task.md").touch()
+    store.write_json(directory / "reviews/R1.json", {"id": "R1", "guides": ["01"], "chat": "R1", "status": "open"})
+    store.write_json(directory / "reviews/R2.json", {"id": "R2", "guides": ["01"], "chat": "R2", "status": "done"})
+    store.write_json(directory / "triggers.json", [
+        {"id": 3, "when": {"event": "guide.done", "guides": ["01"]}, "sh": "make deploy", "pending": True},
+        {"id": 4, "when": {"event": "guide.done", "guides": ["01"]}, "sh": "make lint"}])
+    store.write_json(directory / "chats/01-a.json", {"id": "01-a", "status": "waiting",
+                                                     "question": {"kind": "plan", "text": "Plan"}})
+    store.write_json(directory / "chats/01-b.json", {"id": "01-b", "status": "idle", "question": None})
+    assert cli.main(["--wave", str(wave), "status"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    review = [line for line in lines if "R1" in line or "R2" in line]
+    assert len(review) == 1 and "open" in review[0] and "01" in review[0]
+    trigger, = [line for line in lines if "make " in line]
+    assert "make deploy" in trigger and "wavedev triggers approve 3" in trigger
+    question, = [line for line in lines if line.startswith("question")]
+    assert "01-a" in question and "plan" in question
+
+
+def test_doctor_reports_missing_binaries_and_codex_hook_trust(tmp_path, monkeypatch, capsys):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "wavedev.toml").write_text(
+        'root = true\nfrontend = "tmux"\n[chats.default]\nharness = "codex"\n[chats.cheap]\nharness = "codex"\n')
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("git", "codex"):
+        (bin_dir / name).write_text("#!/bin/sh\n")
+        (bin_dir / name).chmod(0o755)
+    codex_home = tmp_path / "codex"
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+    monkeypatch.chdir(project)
+
+    def doctor():
+        code = cli.main(["doctor"])
+        return code, [line for line in capsys.readouterr().out.splitlines() if line.startswith("FAIL")]
+
+    code, failures = doctor()
+    assert code == 1 and len(failures) == 2
+    assert any("tmux" in line for line in failures) and any("setup codex" in line for line in failures)
+    (bin_dir / "tmux").symlink_to(bin_dir / "git")
+    assert cli.main(["setup", "codex"]) == 0
+    code, (failure,) = doctor()
+    assert code == 1 and "/hooks" in failure
+    hooks = json.loads((codex_home / "hooks.json").read_text())["hooks"]
+    labels = {"SessionStart": "session_start", "UserPromptSubmit": "user_prompt_submit", "Stop": "stop",
+              "Interrupt": "interrupt", "PermissionRequest": "permission_request",
+              "PreToolUse": "pre_tool_use", "PostToolUse": "post_tool_use"}
+    assert set(hooks) == set(labels)
+    trusted = "".join(f'[hooks.state."{codex_home / "hooks.json"}:{label}:0:0"]\ntrusted_hash = "sha256:x"\n'
+                      for label in labels.values())
+    (codex_home / "config.toml").write_text(trusted)
+    assert doctor() == (0, [])
+
+
 def test_trigger_cli_preserves_child_arguments_and_refuses_chat_approval(wave, monkeypatch, capsys):
     (wave / "01_task.md").touch()
     prefix = ["--wave", str(wave)]

@@ -3,6 +3,7 @@ import os
 import re
 import shlex
 import sys
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -78,6 +79,36 @@ def setup() -> str:
     if changed:
         _replace_hooks(path, original, document)
     return f"Review and trust the wavedev commands from {path} in Codex /hooks."
+
+
+def doctor() -> list[str]:
+    path = _home() / "hooks.json"
+    try:
+        hooks = json.loads(_contents(path) or b"{}").get("hooks", {})
+        with (_home() / "config.toml").open("rb") as stream:
+            state = tomllib.load(stream).get("hooks", {}).get("state", {})
+    except FileNotFoundError:
+        state = {}
+    except (ValueError, UnicodeDecodeError, AttributeError, OSError) as exc:
+        return [f"cannot read Codex hook config: {exc}"]
+    # Codex keys trust by "<hooks.json path>:<snake_event>:<group>:<handler>".
+    # shortcut: presence of trusted_hash only, so a stale (modified) trust passes; recompute Codex's hash if that bites.
+    sources = {str(path), str(path.resolve())}
+    missing, untrusted = [], []
+    for native in _MATCHERS:
+        label = re.sub(r"(?<!^)(?=[A-Z])", "_", native).lower()
+        keys = [f"{source}:{label}:{g}:{h}" for source in sources
+                for g, group in enumerate(hooks.get(native) or []) for h, handler in enumerate(group.get("hooks", []))
+                if handler.get("command", "").endswith(f" -m wavedev hook codex {native}")]
+        if not keys:
+            missing.append(native)
+        elif not any((state.get(key) or {}).get("trusted_hash") for key in keys):
+            untrusted.append(native)
+    if missing:
+        return [f"wavedev hooks missing from {path} ({', '.join(missing)}): run wavedev setup codex"]
+    if untrusted:
+        return [f"wavedev hooks not trusted ({', '.join(untrusted)}): open codex and trust them in /hooks"]
+    return []
 
 
 def _overrides(config: dict, prefix: str = ""):

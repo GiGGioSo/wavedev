@@ -15,7 +15,7 @@
 
 ## Commands
 - Focused run while iterating: `uv run pytest tests/<file>.py`
-- Full suite before handoff: `uv run pytest`
+- Full suite before handoff: `uv run ruff check .` and `uv run pytest` (CI runs both)
 - CLI smoke check: `uv run wavedev --help`
 
 ## Testing Rules

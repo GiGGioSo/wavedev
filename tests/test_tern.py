@@ -10,7 +10,6 @@ import pytest
 from wavedev.adapters.frontend import tern
 from wavedev.core import WavedevError
 
-
 _HOME = os.environ["HOME"]  # Tern's default daemon socket is relative to the real home.
 
 

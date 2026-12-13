@@ -1,10 +1,22 @@
 import argparse
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
-from .core import WavedevError, chats, config, git, mcp, migrate, store, tools, triggers, wave
+from .core import (
+    WavedevError,
+    chats,
+    config,
+    git,
+    mcp,
+    migrate,
+    store,
+    tools,
+    triggers,
+    wave,
+)
 
 
 def _prepare_wave(path, repo, profile=None, session=None):
@@ -32,6 +44,38 @@ def _prepare_wave(path, repo, profile=None, session=None):
 def _open(path, cid):
     argv = chats.open_argv(path, cid)
     os.execv(argv[0], argv)
+
+
+def _doctor(cwd, wave_arg):
+    try:
+        path = wave.find_wave(cwd, wave_arg)
+    except WavedevError:
+        if wave_arg:
+            raise
+        path = cwd  # Outside a wave, check the directory/user config layers.
+    cfg = config.resolve(path)
+    problems = [] if shutil.which("git") else ["git not found on PATH: install git"]
+    if cfg["frontend"] != "none":
+        binary = chats.load_adapter("frontend", cfg["frontend"], cfg, path).NAME
+        if not shutil.which(binary):
+            problems.append(f"frontend {binary} not found on PATH: install it or set frontend = \"none\"")
+    harnesses = set()
+    for role, name in cfg["roles"].items():
+        if name not in cfg["chats"]:
+            problems.append(f"role {role} uses undefined chat {name!r}: add [chats.{name}]")
+        else:
+            harnesses.add(cfg["chats"][name]["harness"])
+    for name in sorted(harnesses):
+        adapter = chats.load_adapter("harness", name, cfg, path)
+        if not shutil.which(adapter.NAME):
+            problems.append(f"harness {adapter.NAME} not found on PATH: install it or pick another harness")
+        elif hasattr(adapter, "doctor"):
+            problems.extend(adapter.doctor())
+    for problem in problems:
+        print(f"FAIL {problem}")
+    print(f"checked git, frontend {cfg['frontend']}, harnesses {', '.join(sorted(harnesses))}: "
+          + (f"{len(problems)} problem(s)" if problems else "ok"))
+    return 1 if problems else 0
 
 
 def _tool(args):
@@ -77,6 +121,7 @@ def main(argv=None) -> int:
     up.add_argument("--harness")
     plan.add_argument("--profile")
     command("open", "run a chat in this terminal").add_argument("target")
+    command("doctor", "check prerequisites for this wave's config")
     command("setup", "configure a harness for wavedev").add_argument("harness")
     tool = command("tool", "list or call chat tools")
     tool.add_argument("name", nargs="?")
@@ -155,6 +200,8 @@ def main(argv=None) -> int:
             print(args.wave_dir.resolve())
         elif args.command == "tool":
             return _tool(args)
+        elif args.command == "doctor":
+            return _doctor(cwd, getattr(args, "wave", None))
         elif args.command == "setup":
             adapter = chats.load_builtin("harness", args.harness)
             if not hasattr(adapter, "setup"):

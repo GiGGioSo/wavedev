@@ -4,7 +4,6 @@ from pathlib import Path
 from . import WavedevError, chats, events, git, guides, history, reviews, store, triggers
 from . import wave as waves
 
-
 _STRING = {"type": "string"}
 _STRINGS = {"type": "array", "items": _STRING, "minItems": 1}
 _COUNT = {"type": "integer", "minimum": 0}

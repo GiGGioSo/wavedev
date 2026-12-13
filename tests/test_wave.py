@@ -5,8 +5,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from wavedev.core import WavedevError, store
-from wavedev.core.wave import (create, find_wave, load_guides, parse_front_matter,
-                               set_front_matter, write_pointer)
+from wavedev.core.wave import create, find_wave, load_guides, parse_front_matter, set_front_matter, write_pointer
 
 
 def test_load_guides(tmp_path):

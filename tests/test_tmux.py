@@ -42,11 +42,11 @@ def test_layout(server):
         ]
 
     tmux.layout("side", handles)
-    windows, left, top = zip(*positions())
+    windows, left, top = zip(*positions(), strict=True)
     assert len(set(windows)) == len(set(top)) == 1
     assert int(left[0]) < int(left[1]) < int(left[2])
     tmux.layout("stack", handles)
-    windows, left, top = zip(*positions())
+    windows, left, top = zip(*positions(), strict=True)
     assert len(set(windows)) == len(set(left)) == 1
     assert int(top[0]) < int(top[1]) < int(top[2])
     tmux.layout("tabs", handles)
