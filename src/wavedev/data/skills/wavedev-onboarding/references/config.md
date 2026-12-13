@@ -134,7 +134,7 @@ model = "sonnet:medium"
 config = { prewalk = false }
 ```
 
-### 3. Project-Level `wavedev.toml`
+### 3. Waves-Directory `wavedev.toml` (e.g. `~/work/waves/wavedev.toml`)
 ```toml
 schema_version = 1
 root = true

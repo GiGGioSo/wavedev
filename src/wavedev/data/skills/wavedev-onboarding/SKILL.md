@@ -11,7 +11,7 @@ Guide the user from zero to a clean, working `wavedev` configuration tailored to
 
 Before asking anything, inspect the environment in one quick pass:
 - Check available binaries: `wavedev`, `git`, `tmux`, `tern`, `claude`, `codex`, `omp` (and note other installed multiplexers/agent CLIs if obvious).
-- Check existing config: `~/.config/wavedev/config.toml`, `~/.config/wavedev/adapters/`, and any `wavedev.toml` walking up from `cwd`.
+- Check existing config: `~/.config/wavedev/config.toml`, `~/.config/wavedev/adapters/`, and any `wavedev.toml` walking up from the wave dir the user plans to use (from `cwd` only if they have none yet). Config is found from the **wave dir**, never from the project repo or `cwd`, so the folder the user runs onboarding in doesn't matter.
 - If `wavedev` is installed, run `wavedev doctor`.
 
 ## 2. Explain `wavedev` Briefly
@@ -31,7 +31,10 @@ Give a concise mental model grounded in what you found on their machine, then ch
 Prefer the harness's interactive question/form tool (`ask`, `AskUserQuestion`, `request_user_input`) when available; otherwise ask short plain-text batches (2–4 questions at a time). Skip anything already obvious from your probe.
 
 **Core (everyone):**
-1. **Experience & scope:** New / intermediate / power user? Configure global `~/.config/wavedev/config.toml`, a project `wavedev.toml` (`root = true`), or both?
+1. **Experience & scope:** New / intermediate / power user? Where should the config live? (default: global)
+   - Global `~/.config/wavedev/config.toml`: every wave on this machine.
+   - A `wavedev.toml` in a folder that holds waves (e.g. `~/work/waves/wavedev.toml`, `root = true` to stop the walk): every wave under it. A `wavedev.toml` in the project repo applies only to waves stored inside that repo.
+   - One wave's `<wave>/.wavedev/config.toml`: that wave only; write it before the first `wavedev start`.
 2. **Frontend:** `tmux`, `tern`, `none` (manual terminals), or another terminal/multiplexer (e.g. Zellij, WezTerm, Kitty → offer to build a custom adapter with `wavedev-adapter`)?
 3. **Harnesses & role split:** Which installed harnesses (`claude`, `codex`, `omp`, or custom → `wavedev-adapter`)? One model everywhere, or split by role (e.g. stronger `planner`/`plan`/`review`, faster `impl`, cheap `manager`)?
 4. **Workflow defaults:** Plan step before implementing (`plan = true` vs `false`)? Workers commit their own work (`commit.instruct = true`) or save a patch (`false`)? Default git isolation (`none`, `wave`, or `guide` worktrees)?
@@ -49,7 +52,7 @@ Before writing TOML, read `references/config.md` for exact keys, merge rules, an
 - Write the approved config file(s).
 - If Codex is configured, run `wavedev setup codex` and remind the user to trust the hooks in Codex `/hooks`.
 - Run `wavedev doctor` and resolve any reported issues until it exits clean.
-- End with a tailored 4-line first-wave command sequence (`wavedev plan` or `wavedev up`, `start`, `status`, `impl`).
+- End with a tailored 4-line first-wave command sequence (`cd <project repo> && wavedev plan <wave_dir>` or `wavedev up <wave_dir>`, `start`, `status`, `impl`). After `up`, the user exits and runs `wavedev open planner` to get wavedev's tools and hooks in that chat.
 
 ## 5. Custom Adapters
 
