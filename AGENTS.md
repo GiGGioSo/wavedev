@@ -8,6 +8,8 @@
 - [`CHANGELOG.md`](CHANGELOG.md) records user-visible release changes.
 
 ## Product Standards
+- **Vision — human-in-the-loop entrypoint, extreme adaptation & progressive automation:** Parallel chats you talk to directly are the default entrypoint — never automate behind the user's back or orchestrate inside a chat. Treat generality and extensibility as the core bet: expose small, composable file/event/CLI primitives, layered config, and thin adapter contracts so users (and their agents) can customize and progressively automate wavedev on their own terms.
+- **Agent-native UX:** Prefer thin composable CLI/MCP verbs, config layers, and bundled skills/prompts over interactive TUI wizards or rigid workflow-engine state machines.
 - **Complete, stock, easily modifiable defaults:** Fresh installs must work out of the box with neutral wavedev-native role prompts and bundled skills (`wavedev`, `wavedev-onboarding`, `wavedev-adapter`). Personal skills, taste, or paths never ship in defaults — they belong in user profiles or overrides (`~/.config/wavedev/{config.toml,prompts/,adapters/}`).
 - **Small-footprint hackability:** Keep `core/` and adapters compact, readable, and boring (~50–220 LOC single-file adapters, no daemon, no TUI wizards, no speculative abstractions).
 - **SemVer & mid-wave compatibility:** Follow Semantic Versioning from `v1.0.0`. Existing waves must keep working across upgrades, including mid-wave. Evolve persisted formats only through explicit `schema_version` migrations in `core/migrate.py` (`docs/design.md` §4.8); no compatibility shims elsewhere.

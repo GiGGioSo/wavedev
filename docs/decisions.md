@@ -4,15 +4,14 @@ These are the choices behind wavedev and why they matter. See the [design](desig
 
 ## Goal
 
-wavedev is for developers who work directly with several coding agents. A **wave** is an index and a set of numbered plan guides, each with its own worker chat. You can change how you work from wave to wave and from guide to guide without tying the project to one harness.
+wavedev is a bet on **generality, extensibility, and extreme user adaptation** over a tiny, boring core. It starts with a human-in-the-loop entrypoint — parallel, long-lived agent chats around one shared wave (`00_index.md` plus numbered guides `NN_*.md`) that you talk to directly — and gives you the file-based primitives to reshape and progressively automate your workflow on your own terms, from wave to wave and guide to guide, without locking into one harness or one methodology.
 
 ## Principles
 
-- wavedev's value is **parallel, long-lived chats** the user talks to directly. Automation is not the goal.
-- Coordinate chats from the outside. Leave work inside a chat to the agent and its subagents.
-- The user writes guides with the planner. Workers ask questions in their own chats. The planner can help the user interpret a question and answer it consistently with the rest of the wave.
-- Let scope change mid-wave. Record what changed, why, and how it relates to sessions and commits.
-- Keep intent in the files. A guide should describe the work, not collect every thought or decision along the way.
+- **Human-in-the-loop entrypoint, progressive automation by choice.** Direct parallel chats are where wavedev starts, not a rigid ceiling. Nothing runs behind the user's back by default, yet every piece (layered config, profiles, customizable prompts, one-shot triggers, `events.jsonl`, outbound handlers, adapters) is explicit and composable so users can automate more of their workflow over time as their trust and practices evolve.
+- **Generality and extreme adaptation over opinionated pipelines.** Keep the core small, file-based, and workflow-agnostic; push methodology, taste, and automation into user-modifiable config, prompts, skills, and single-file adapters that both humans and agents can extend without fighting the core.
+- **Coordinate around chats, never inside them.** Leave work inside a chat to the agent and its subagents.
+- **Keep intent in the files, and let scope evolve.** The user writes guides with the planner; workers ask questions in their own chats, and the planner can help interpret and answer them consistently with the rest of the wave. Mid-wave scope changes stay possible and audited (what changed, why, and how it links to sessions and commits), while guides describe the work rather than logging every thought.
 
 ## Architecture
 
@@ -30,7 +29,7 @@ wavedev is for developers who work directly with several coding agents. A **wave
 
 - **Agent-native setup and operation:** wavedev bundles three skills. `wavedev` lets users start a wave, adopt the current chat as its planner, or operate a wave from any chat without memorizing CLI syntax. `wavedev-onboarding` audits installed tools, non-secret harness configs, personal rules/skills, and repo conventions to design a config with the user instead of a TUI wizard. `wavedev-adapter` scaffolds custom single-file adapters.
 - **Single idempotent entry point:** `wavedev init` installs/refreshes bundled skills, runs `setup()` for configured trusted harnesses, and runs `wavedev doctor` (which detects stale skills and gives first-run guidance when unconfigured).
-- **Auditable bootstrapper:** `install.sh` is a thin POSIX `sh` script pinned to a release tag, supporting `--dry-run` and a `uv` → `pipx` → stdlib `venv` fallback. It never uses `sudo` and never edits shell rc files.
+- **Auditable bootstrapper:** `install.sh` is a thin POSIX `sh` script pinned to the release's PyPI version (`WAVEDEV_VERSION`, with `WAVEDEV_SRC` for local/git checkouts), supporting `--dry-run` and a `uv` → `pipx` → stdlib `venv` fallback. It never uses `sudo` and never edits shell rc files.
 
 ## Lifecycle
 

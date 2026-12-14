@@ -26,9 +26,9 @@ question: 02-a form (wavedev question 02-a)
 
 ## Why wavedev
 
-- **Not automation.** wavedev is not a software factory running agents behind your back. You talk directly to each chat, answer its questions, and decide when work moves forward.
+- **Direct chats first, automation on your terms.** wavedev starts human-in-the-loop — you talk directly to each agent and decide when work moves forward, with nothing automated behind your back. Because every workflow piece is explicit (profiles, prompts, triggers, `events.jsonl`, handlers, adapters), wavedev grows with you as you automate more of your workflow over time.
 - **Around the chats, never inside.** It coordinates across parallel sessions without recreating what a single agent or its subagents already do well.
-- **Plain files, no daemon.** Each wave is a self-contained folder of Markdown and JSON with file locking, a separate `.wavedev/history.git` version store, and a single runtime dependency (`PyYAML`).
+- **Extreme adaptation over a tiny core.** Plain files, no daemon, a separate `.wavedev/history.git` version store, one runtime dependency (`PyYAML`), and single-file adapters — built so you and your agents can reshape config, methodology, and integrations from wave to wave or guide to guide.
 
 ## Install
 
