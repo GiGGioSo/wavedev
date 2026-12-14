@@ -77,7 +77,7 @@ def test_unknown_argument(tmp_path):
 
 @pytest.fixture(scope="session")
 def uv_cache():
-    # Resolve before isolated_env replaces HOME so cached builds work offline.
+    # Resolve before isolated_env replaces HOME so the real cache is reused (fresh CI caches download hatchling/PyYAML).
     uv = shutil.which("uv")
     assert uv is not None
     return subprocess.check_output([uv, "cache", "dir"], text=True).strip()
@@ -93,7 +93,7 @@ def test_local_install(tmp_path, uv_cache):
     (tools / "codex").chmod(0o755)
     env = dict(
         os.environ, WAVEDEV_SRC=str(SCRIPT.parent), UV_TOOL_DIR=str(tmp_path / "tools"),
-        UV_TOOL_BIN_DIR=str(bin_dir), UV_CACHE_DIR=uv_cache, UV_OFFLINE="1",
+        UV_TOOL_BIN_DIR=str(bin_dir), UV_CACHE_DIR=uv_cache,
         UV_PYTHON=sys.executable, PATH=f"{tools}:/usr/bin:/bin",
     )
     subprocess.run([SCRIPT], cwd=tmp_path, env=env, check=True)
