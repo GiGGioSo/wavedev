@@ -16,7 +16,7 @@ Run parallel agent chats on one project, coordinated through plain files.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.0.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.0.1/install.sh | sh
 ```
 
 The [script](install.sh) installs with `uv`, else `pipx`, else a Python venv, then runs `wavedev init`. It never uses `sudo` or edits your shell profile.
@@ -30,7 +30,7 @@ Preview the script first:
 
 ```sh
 cd "$(mktemp -d)"
-curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.0.0/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.0.1/install.sh -o install.sh
 less install.sh
 sh install.sh --dry-run   # prints every command, runs nothing
 sh install.sh
@@ -39,8 +39,8 @@ sh install.sh
 With `uv` or `pipx` directly (Python ≥ 3.11):
 
 ```sh
-uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.0.0 && wavedev init
-pipx install git+https://github.com/GiGGioSo/wavedev.git@v1.0.0 && wavedev init
+uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.0.1 && wavedev init
+pipx install git+https://github.com/GiGGioSo/wavedev.git@v1.0.1 && wavedev init
 ```
 
 From a checkout: `uv tool install . && wavedev init`.
@@ -48,7 +48,7 @@ From a checkout: `uv tool install . && wavedev init`.
 Or let your agent do it. Paste into Claude Code, Codex, or omp:
 
 ```text
-Install wavedev with `uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.0.0`, run `wavedev init`, then use the wavedev-onboarding skill to set me up.
+Install wavedev with `uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.0.1`, run `wavedev init`, then use the wavedev-onboarding skill to set me up.
 ```
 
 </details>

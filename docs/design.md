@@ -545,7 +545,7 @@ Notes:
 
 ## 14. Shipped prompts
 
-wavedev ships role templates for `planner`, `manager`, `plan`, `impl`, `review` and `ask`, plus message templates for `findings`, `guide-update` and `answer`. The planner and manager prompts ask agents to keep the wave tidy. The tools check report and findings structure; drift detection tracks unrecorded guide and index edits.
+wavedev ships neutral role templates for `planner`, `manager`, `plan`, `impl`, `review` and `ask`, plus message templates for `findings`, `guide-update` and `answer`. Each role template covers both tool/file rules and wavedev's core workflow (sizing and writing guides, planning before editing, verifying before `done`, reviewing against snapshots, and acting only on direction); personal skills and style rules stay in user profiles. The tools check report and findings structure; drift detection tracks unrecorded guide and index edits.
 
 Template lookup starts in `.wavedev/prompts/`, then checks `wavedev-prompts/` from the wave directory upward, `~/.config/wavedev/prompts/` and finally the bundled templates. The directory walk uses the same boundaries as config lookup (§5).
 
