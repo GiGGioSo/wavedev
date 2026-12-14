@@ -1,0 +1,26 @@
+name: macOS
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: git config --global user.name CI && git config --global user.email ci@example.invalid
+      - run: uv lock --check
+      - run: sh -n install.sh
+      - run: uv run ruff check .
+      - run: uv run pytest
+      - name: Smoke-test installed wheel
+        run: |
+          uv build --out-dir dist-ci
+          uv venv .smoke-venv
+          uv pip install --python .smoke-venv/bin/python dist-ci/*.whl
+          .smoke-venv/bin/wavedev --version
+          .smoke-venv/bin/wavedev skills path
+          .smoke-venv/bin/wavedev prompts path

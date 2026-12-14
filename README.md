@@ -4,7 +4,7 @@
 
 # wavedev
 
-[![CI](https://github.com/GiGGioSo/wavedev/actions/workflows/ci.yml/badge.svg)](https://github.com/GiGGioSo/wavedev/actions/workflows/ci.yml)
+[![CI](https://github.com/GiGGioSo/wavedev/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/GiGGioSo/wavedev/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-informational.svg)](https://github.com/GiGGioSo/wavedev/blob/main/LICENSE)
 
 Run parallel, long-lived coding agent chats around one shared plan — and stay the one they talk to.
