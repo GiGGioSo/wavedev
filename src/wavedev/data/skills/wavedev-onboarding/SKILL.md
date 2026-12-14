@@ -1,60 +1,59 @@
 ---
 name: wavedev-onboarding
-description: Onboard a user to wavedev — audit their dev tools, agent configs, and repo workflow, explain wavedev cleanly without assuming prior familiarity, co-design an elevated multi-agent setup (profiles, rules, native harness features, outbound hooks, or custom adapters), and write + verify their config. Use when setting up wavedev for the first time, redesigning profiles/harnesses/frontends, or troubleshooting initial setup.
+description: Onboard a user to wavedev — audit their tools, agent configs, and repo, explain wavedev briefly, co-design their config (profiles, role models, rules, native harness settings, hooks, custom adapters), then write and verify it. Use when setting up wavedev for the first time, redesigning profiles/harnesses/frontends, or troubleshooting initial setup.
 ---
 
 # wavedev Onboarding
 
-Act as a workflow architect, not a form filler. Audit what the user actually has on their machine and in their repo, explain `wavedev` clearly, and co-design a setup that matches — and upgrades — how they work.
+Goal: a working, tailored config in as few exchanges as possible.
 
-## 1. Deep Read-Only Audit (Before Talking)
+## Style
 
-Run one quiet, read-only pass (never read API keys, tokens, or auth files):
-- **CLI & terminal landscape:** Check `wavedev`, `git`, built-in frontends (`tmux`, `tern`), built-in harnesses (`claude`, `codex`, `omp`), **non-built-in** alternatives (`zellij`, `wezterm`, `kitty`, `cursor-agent`, `opencode`, `aider`), and notification/integration CLIs (`ntfy`, `terminal-notifier`, `osascript`, `notify-send`, `gh`).
-- **Existing agent ecosystem:** Inspect non-secret config files if present (`~/.omp/agent/config.yml`, `~/.claude/settings.json`, `~/.codex/config.toml`) plus personal rules/skills (`~/.agents/skills/`, `~/.claude/skills/`, `~/.claude/CLAUDE.md`) to see which models, reasoning efforts, skills, and coding rules the user already trusts.
-- **Existing wavedev state:** Check `~/.config/wavedev/config.toml`, `~/.config/wavedev/adapters/`, and run `wavedev doctor` if `wavedev` is installed. (Remember: waves resolve `wavedev.toml` walking up from the **wave dir**, never from the project repo or shell `cwd`.)
-- **Project / repo dissection:** If `cwd` is a git repo (otherwise ask which repo they primarily work on), inspect `AGENTS.md`/`CLAUDE.md`, recent `git log -n 10 --oneline` (commit conventions → `commit.rules`), and project shape (shared DBs, fixed ports, Docker Compose, heavy builds → whether `isolation = "guide"` worktrees are safe or need care).
+- **Lean by default, deep on request.** One short sentence per idea; no preambles, recaps, or feature tours. Expand only when the user asks or a choice truly needs it.
+- **Decide, don't survey.** Each question carries your recommendation, chosen from the audit, so the user can just accept it. Skip questions the audit already answers.
+- **Small batches.** At most 3 questions at a time, via the harness's question/form tool (`ask`, `AskUserQuestion`, `request_user_input`) when available.
+- **Show, don't describe.** Prefer a short TOML draft over paragraphs about keys.
 
-## 2. Reflect Back & Establish Mental Model
+## 1. Audit quietly (read-only, never read secrets or auth files)
 
-Never skip the mental model just because tools are already installed — only calibrate depth after the user tells you their familiarity.
-1. **Reflect what you found:** Concisely summarize their detected stack (harnesses, models, terminals, personal rules/skills, repo commit style & parallelism constraints) and note any non-built-in tools or untapped capabilities.
-2. **Ground `wavedev` in 4 points:**
-   - **Orchestrates around chats, not inside them:** File-based, daemonless orchestrator for **parallel, long-lived chats you talk to directly**. Not an autonomous software factory.
-   - **A wave:** A directory of numbered Markdown guides (`01_*.md`–`99_*.md`, optional `00_*.md` index) + `.wavedev/` state + separate `history.git` version store.
-   - **Roles:** **Planner** (intent keeper; curates guides, pulls worker questions, drafts answers — nothing sent without your OK; start via `wavedev plan` or adopt an existing chat via `wavedev up`), **Manager** *(optional, cheaper model for mechanical ops, layouts, findings routing, commits, `when` triggers)*, **Workers** (`plan` → `impl` → `done`; ending a turn ≠ done — workers submit `report` and call `done`), **Reviewer** (diffs + structured `findings`).
-   - **Small & hackable:** ~3.7k LOC Python, single runtime dependency (`PyYAML`). Built-in adapters are 50–220 LOC single files, and custom adapters drop straight into `~/.config/wavedev/adapters/{frontend,harness}/<name>.py`.
+- **Tools on PATH:** `wavedev`, `git`, `tmux`/`tern`, `claude`/`codex`/`omp`; also note non-built-in terminals/agents (`zellij`, `wezterm`, `kitty`, `cursor-agent`, `opencode`, `aider`) and notifiers (`ntfy`, `terminal-notifier`, `osascript`, `notify-send`).
+- **Agent setup:** non-secret configs (`~/.omp/agent/config.yml`, `~/.claude/settings.json`, `~/.codex/config.toml`) and personal rules/skills (`~/.agents/skills/`, `~/.claude/skills/`, `~/.claude/CLAUDE.md`): models and efforts they already use.
+- **wavedev state:** `~/.config/wavedev/config.toml`, `~/.config/wavedev/adapters/`, `wavedev doctor`.
+- **Repo** (cwd, else ask): `AGENTS.md`/`CLAUDE.md`, `git log -n 10 --oneline` (→ `commit.rules`), and parallelism hazards (shared DBs, fixed ports, Docker Compose, heavy builds → whether `isolation = "guide"` is safe).
 
-## 3. Outcome-Driven Workflow Design
+## 2. Open with findings + the 30-second model
 
-Prefer the harness's interactive question/form tool (`ask`, `AskUserQuestion`, `request_user_input`) when available; otherwise ask focused batches (2–4 questions). Ask about **what they are trying to achieve and what slows them down**, not just bare config keys:
+In one compact message:
+- What you found (3–5 bullets, only what matters for config).
+- wavedev in four lines:
+  - Orchestrates parallel, long-lived chats you talk to directly; file-based, no daemon.
+  - A wave = a folder of numbered Markdown guides (`01_*.md`…) plus `.wavedev/` state.
+  - Roles: planner (keeps intent, curates guides), optional cheap manager (routine ops), one worker per guide (`plan` → `impl` → `done`), reviewer (diff findings).
+  - Small and hackable: custom adapters are one Python file in `~/.config/wavedev/adapters/`.
+- First questions (below). Offer "want more detail?" instead of front-loading it.
 
-**Round 1 — Goals, familiarity, and structure:**
-1. **Familiarity & goal:** New to `wavedev` / parallel chats, or tuning an existing workflow? What's the main friction they want `wavedev` to solve (context switching, keeping parallel tasks aligned, review loops, cleaner commits)?
-2. **Config scope:** Global `~/.config/wavedev/config.toml` (default — applies to every wave), a waves-directory `wavedev.toml` (e.g. `~/work/waves/wavedev.toml` with `root = true` — applies to waves under it, *not* repos outside it), or per-wave `<wave>/.wavedev/config.toml` (write before first `wavedev start`)?
-3. **Frontend & harnesses:** Confirm terminal frontend and harnesses — and if the audit found a preferred non-built-in multiplexer or agent CLI (e.g. Zellij, WezTerm, Cursor), actively offer to build a drop-in adapter via `wavedev-adapter` instead of settling for `none`.
+## 3. Questions (recommend a default for each)
 
-**Round 2 — Elevating the workflow (propose concrete upgrades, don't hide them):**
-Propose options grounded in their audit rather than waiting for them to ask:
-4. **Role & model specialization:** Same model everywhere, or split roles across harnesses/tiers (e.g. deep reasoning for `planner`/`plan`/`review`, fast/cheap coding model for `impl`, cheap model for `manager`)?
-5. **Wave profiles:** Offer 2–3 named profiles matching how their work varies (e.g. `default` balanced with `plan = true`, `fast` skipping plan mode with `plan = false`, `deep` with `isolation = "guide"` worktrees and stronger models) plus git/commit style (`isolation`, `commit.instruct`, `commit.rules` distilled from their repo's `git log`).
-6. **Personal rules, native harness features & reactive hooks:**
-   - Wire discovered personal rules/skills into `include = ["@/abs/path/..."]` or `commit.rules`.
-   - Leverage `[chats.<name>.config]` deep-merge for harness-native features (`omp.yml` settings like `prewalk`, Claude `settings.json` custom `hooks`, Codex `-c` overrides).
-   - Offer trusted `[[on]]` outbound handlers for notifications (`ntfy`, `osascript`/`notify-send`) or reactive external sync (e.g. a small script updating Notion/Linear/Slack on `guide.*` / `review.done` events).
+**Round 1 — essentials:**
+1. **Main friction** wavedev should fix (context switching, aligning parallel tasks, review loops, commits) — shapes everything else.
+2. **Config scope:** global `~/.config/wavedev/config.toml` (recommended), a waves-dir `wavedev.toml` with `root = true`, or per-wave `.wavedev/config.toml`. Config resolves from the wave dir upward, never from the repo or cwd.
+3. **Frontend + harnesses:** confirm from the audit. If they prefer a non-built-in terminal or agent CLI, offer a `wavedev-adapter` build rather than `frontend = "none"`.
 
-## 4. Propose Blueprint, Write & Verify
+**Round 2 — upgrades, only those the audit supports** (propose concretely, one line each):
+- **Role models:** e.g. strong model for planner/plan/review, fast one for impl, cheap one for manager.
+- **Profiles:** 2–3 named profiles (e.g. `default`, `fast` with `plan = false`, `deep` with `isolation = "guide"`).
+- **Rules:** wire existing personal rules into `include` / `commit.rules`.
+- **Native settings:** `[chats.<name>.config]` (omp `prewalk`, Claude `hooks`, Codex `-c` overrides).
+- **Notifications:** `[[on]]` handlers (`ntfy`, `osascript`/`notify-send`).
 
-Read `references/config.md` before drafting TOML so every key, path rule, and merge behavior is exact.
-1. **Present a tailored blueprint** explaining *why* each section exists (profiles, role splits, includes, native `config`, `[[on]]` handlers). Omit untouched defaults from `defaults.toml` so the file stays readable, and always stamp `schema_version = 1`.
-2. **Confirm before writing** (explicitly flag any `[[on]]` shell commands or custom hooks — `[[on]]` runs outside harness sandboxes). Iterate if they want adjustments.
-3. **Write & verify:**
-   - Write the approved config file(s).
-   - Run `wavedev init` (refreshes skills, runs `setup` for configured harnesses such as Codex, and runs `wavedev doctor`). If Codex is configured, remind the user to trust the hooks in Codex `/hooks`.
-   - Resolve any `doctor` failures until clean.
-4. **Finish with a repo-tailored first-wave sequence:**
-   - Show the exact commands for their repo and setup (`cd <repo> && wavedev plan <wave_dir>` or `wavedev up <wave_dir>` — noting that after `up`, exit and run `wavedev open planner` to load wavedev's tools and hooks — followed by `start`, `status`, `impl`).
+## 4. Draft, write, verify
 
-## 5. Custom Adapters
+Read `references/config.md` before drafting so keys, paths, and merge rules are exact.
+1. Show the TOML with one-line comments only where a choice isn't obvious. Omit defaults; stamp `schema_version = 1`.
+2. Get explicit OK before writing; call out any `[[on]]` command or custom hook (they run outside harness sandboxes).
+3. Write it, run `wavedev init`, and fix `doctor` failures until clean. If Codex is configured, tell the user to trust the hooks in Codex `/hooks`.
+4. Finish with the exact first-wave commands for their repo: `cd <repo> && wavedev plan <wave_dir>` (or `wavedev up <wave_dir>`, then exit and `wavedev open planner`), then `start`, `status`, `impl`.
 
-Whenever the user prefers a non-built-in terminal or agent CLI — or wants to extend a built-in — hand off to **`wavedev-adapter`** and encourage building a single-file Python adapter in `~/.config/wavedev/adapters/{frontend,harness}/<name>.py`.
+## 5. Custom adapters
+
+Non-built-in terminal or agent CLI, or extending a built-in → hand off to **`wavedev-adapter`** (single file in `~/.config/wavedev/adapters/{frontend,harness}/<name>.py`).
