@@ -7,7 +7,7 @@ from pathlib import Path
 from collections.abc import Mapping
 
 NAME = "<name>"  # Also checked on PATH by `wavedev doctor` (unless NAME == "none")
-CAPS = {"type", "respawn", "status", "layout"}  # Subset of {"type", "respawn", "status", "layout", "passthrough"}
+CAPS = {"type", "respawn", "status", "layout"}  # Declare only supported caps
 
 def open(session: str, chat_id: str, label: str, argv: list[str], cwd: Path) -> str | None: ...
 def alive(handle: str) -> bool: ...

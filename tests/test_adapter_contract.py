@@ -1,4 +1,4 @@
-"""Shared contract every built-in adapter must honour (DESIGN §8, §9)."""
+"""Shared contract every built-in adapter must honour (docs/design.md §8, §9)."""
 
 import importlib
 from pathlib import Path
@@ -59,7 +59,7 @@ def test_harness_contract(name, chat):
 def test_frontend_contract(name):
     adapter = frontend(name)
     assert adapter.NAME == name
-    assert adapter.CAPS <= {"type", "respawn", "status", "layout", "passthrough"}
+    assert adapter.CAPS <= {"type", "respawn", "status", "layout"}
     required = {"open", "alive", "capture", "close", "own_handle"}
     for cap, functions in {"type": {"type_text", "keys"}, "respawn": {"respawn"}, "status": {"status"}}.items():
         if cap in adapter.CAPS:

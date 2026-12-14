@@ -5,7 +5,7 @@ description: Write, customize, or debug a wavedev frontend or harness adapter. U
 
 # wavedev Custom Adapter Authoring
 
-`wavedev` is ~3.7k LOC of Python with one runtime dependency (`PyYAML`). Built-in adapters are single self-contained modules (frontends: 50–149 LOC; harnesses: 112–222 LOC), and user adapters drop directly into place with zero registration boilerplate.
+`wavedev` is a small Python package with one runtime dependency (`PyYAML`). Built-in adapters are single self-contained modules, and user adapters drop into place with no registration boilerplate.
 
 ## 1. Where User Adapters Live
 
@@ -28,8 +28,8 @@ Before writing code:
    ```sh
    python3 -c 'import wavedev, pathlib; print(pathlib.Path(wavedev.__file__).parent / "adapters")'
    ```
-   - Frontends: `tmux.py` (114 LOC), `tern.py` (149 LOC), `none.py` (50 LOC)
-   - Harnesses: `omp.py` (112 LOC), `claude.py` (118 LOC), `codex.py` (222 LOC)
+   - Frontends: `tmux.py`, `tern.py`, `none.py`
+   - Harnesses: `claude.py`, `codex.py`, `omp.py`
 3. **Probe the target CLI live** (`--help`, subcommands, JSON output, hook/IPC/resume/fork flags). Never guess CLI flags or hook payload shapes.
 
 ## 4. Implement Minimally

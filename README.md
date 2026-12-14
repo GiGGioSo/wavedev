@@ -1,17 +1,19 @@
 # wavedev
 
+[![CI](https://github.com/GiGGioSo/wavedev/actions/workflows/ci.yml/badge.svg)](https://github.com/GiGGioSo/wavedev/actions/workflows/ci.yml)
+
 Run parallel agent chats on one project, coordinated through plain files.
 
 - A **wave** is a folder of numbered Markdown guides (`01_*.md`, `02_*.md`, …).
 - A **planner** chat shapes the guides; each guide gets a **worker** chat; an optional **manager** handles routine ops.
-- Chats run in `tmux`, `tern`, or your own terminal, with `claude`, `codex`, or `omp`.
+- Chats run in `tmux`, Tern, or your own terminal, with Claude Code (`claude`), Codex (`codex`), or Oh My Pi (`omp`).
 - No daemon, no database: state is files under the wave.
 
-Design docs: [DECISIONS.md](DECISIONS.md) (what/why), [DESIGN.md](DESIGN.md) (how).
+Docs: [design](docs/design.md) (how it works), [decisions](docs/decisions.md) (why), [roadmap](ROADMAP.md).
 
 ## Install
 
-Needs `git` and Python ≥ 3.11 (`uv` brings its own Python).
+Needs `git`, Python ≥ 3.11 (`uv` brings its own), and at least one agent CLI: `claude`, `codex`, or `omp`. `tmux` (the default frontend) or `tern` is recommended.
 
 ```sh
 uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.0.0 && wavedev init
@@ -42,7 +44,7 @@ Install wavedev with `uv tool install git+https://github.com/GiGGioSo/wavedev.gi
 
 </details>
 
-`wavedev init` installs the agent skills, sets up your harnesses, and checks everything. Re-run it after upgrades.
+`wavedev init` installs the agent skills, sets up the harnesses your config uses, and checks everything. Re-run it after writing or changing config, and after upgrades.
 
 ## Set up
 
@@ -63,7 +65,7 @@ wavedev when 01 02 done -- review 01 02 --route each
 wavedev manager               # optional helper chat
 ```
 
-Already in an agent chat? `wavedev up ~/waves/auth` makes it the planner. `wavedev --help` lists everything.
+Already in an agent chat? Run `wavedev up ~/waves/auth`, exit the chat, then `wavedev open planner` to continue it as the planner. `wavedev --help` lists everything.
 
 ## Config
 
@@ -85,15 +87,12 @@ event = "guide.done"
 run = "ntfy publish wave '{guide} done'"
 ```
 
-Full reference and merge order: [DESIGN.md §5](DESIGN.md#5-config).
+Full reference and merge order: [design §5](docs/design.md#5-config).
 
 ## Upgrading waves
 
 Older waves keep working. To rewrite one at the current format: `wavedev migrate --wave ~/waves/auth`.
 
-## Development
+## Contributing
 
-```sh
-uv run ruff check .
-uv run pytest
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under [Apache-2.0](LICENSE).

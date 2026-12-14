@@ -42,7 +42,7 @@ events = ["guide.done", "review.done", "trigger.fired", "trigger.failed"]
 # Outbound handlers (run via `sh -c` in repo, outside harness sandbox, event JSON on stdin):
 # Env: WAVEDEV_WAVE, WAVEDEV_REPO, WAVEDEV_EVENT, WAVEDEV_GUIDE, WAVEDEV_EVENT_CHAT
 # [[on]]
-# event = "guide.done"                     # fnmatch glob: "guide.*", "claude.*"
+# event = "guide.done"                     # fnmatch glob, e.g. "guide.*"
 # run = "ntfy publish wave '{guide} done'" # {guide} is two-digit guide ID or empty
 
 [profiles.default.roles]

@@ -5,10 +5,17 @@ build-backend = "hatchling.build"
 [project]
 name = "wavedev"
 version = "1.0.0"
+description = "File-based, daemonless orchestrator for parallel agent chats"
+readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
+authors = [{ name = "Gioele Pettarini", email = "gioele.pettarini@gmail.com" }]
 requires-python = ">=3.11"
 dependencies = ["PyYAML"]
+
+[project.urls]
+Homepage = "https://github.com/GiGGioSo/wavedev"
+Issues = "https://github.com/GiGGioSo/wavedev/issues"
 
 [project.scripts]
 wavedev = "wavedev.cli:main"

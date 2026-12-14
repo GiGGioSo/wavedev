@@ -1,0 +1,153 @@
+# wavedev decisions
+
+These are the choices behind wavedev and why they matter. See the [design](design.md) for how wavedev works and the [roadmap](../ROADMAP.md) for what comes next.
+
+## Goal
+
+wavedev is for developers who work directly with several coding agents. A **wave** is an index and a set of numbered plan guides, each with its own worker chat. You can change how you work from wave to wave and from guide to guide without tying the project to one harness.
+
+## Principles
+
+- wavedev's value is **parallel, long-lived chats** the user talks to directly. Automation is not the goal.
+- Coordinate chats from the outside. Leave work inside a chat to the agent and its subagents.
+- The user writes guides with the planner. Workers ask questions in their own chats. The planner can help the user interpret a question and answer it consistently with the rest of the wave.
+- Let scope change mid-wave. Record what changed, why, and how it relates to sessions and commits.
+- Keep intent in the files. A guide should describe the work, not collect every thought or decision along the way.
+
+## Architecture
+
+- **Core** owns the wave and guide model, lifecycle, event bus, git operations and state store. It works through adapter interfaces rather than depending on specific harnesses or frontends.
+- **Adapters** are Python modules. Built-in and user adapters follow the same contracts so users can add integrations without changing the core.
+  - Harness adapters connect wavedev to coding agents: `claude`, `codex` and `omp`.
+  - Frontend adapters host interactive chats: `tmux`, `tern` and `none`.
+- **No frontend** (`none`) is deliberately minimal. The user opens chats in a terminal and types messages there. wavedev tracks the chats but cannot type into them, even when they are open. Use tmux for a lightweight frontend with message delivery.
+- **Packaging** uses `pyproject.toml` and Python 3.11 or newer. Install with `uv tool install` or `pipx`. The only runtime dependency is PyYAML, for guide front matter (YAML between `---` lines).
+
+## Lifecycle
+
+- A guide's lifecycle is **observed, not driven**. Hooks report progress. The worker explicitly signals completion.
+- wavedev moves chats forward only at the user's request. For example: “When 02 finishes, review 01 and 02 together and send each worker its findings.”
+  - The manager can turn a request into a **one-shot trigger** stored in the wave (`wavedev when 02 done -- …`). Triggers are active immediately. The user can list or cancel them.
+  - Agent tools can register only wavedev commands (`run`). Shell triggers (`sh`) run unattended outside the harness sandbox, so only a human should register them with `wavedev when … --sh` outside a managed chat.
+  - The process that records the event runs the trigger. This supports explicit sequences without a workflow engine or a supervisor process.
+
+## Roles
+
+- **Planner**: the keeper of the user's intent across the whole wave.
+  - It curates the index and guides.
+  - It can use all coordination tools, including sending guide updates to affected workers.
+  - Both ways of starting a planner produce a tracked chat:
+    - `wavedev plan` starts a new planner and creates the wave if needed. The directory can be empty.
+    - `wavedev up` registers an existing conversation and prints the command to resume it. Exit the chat and run that command to continue with the planner profile and tools.
+- **Manager**: a fresh chat on a cheaper model by default. It starts with the manager instructions, wave index and status, not a copy of the planner's conversation. Its tasks include:
+  - starting chats and arranging layouts
+  - routing findings
+  - writing commit messages when asked
+  - carrying out short sequences the user describes
+- **Workers and reviewers**: one chat per guide or review. The user talks to each one directly.
+- Worker questions reach the planner by **pull**. At the user's request, the planner checks the worker's guide, status and current question. Harness adapters provide structured questions and options where possible. If there is no recorded question, wavedev asks the frontend for the worker's screen.
+- The planner's instructions require it to draft an answer and get the user's approval before sending it. This is a rule for the planner, not an approval dialog in `send`.
+  - For an open question form (`question.kind == "form"`), `send` dismisses the form and sends all answers as one message. Profiles can disable forms with `question_forms = false`. They are on by default.
+  - `send` refuses other waiting prompts, including plans and permissions. Typing into a plan review can approve it accidentally. Use `impl` for an approved plan or handle the prompt in the worker's terminal.
+- A guide edit can leave its worker behind. wavedev flags the mismatch but sends the diff and reason only on request.
+
+## Completion ("done")
+
+- A guide is done only on an **explicit signal from the agent**, checked by wavedev. Ending a turn never means done.
+- Hooks report status (working, waiting or idle) and phase transitions such as plan approval. They do not decide whether the work is complete.
+- For operational guides, `code_changes = false` in front matter or via `wavedev set` allows zero commits or an empty patch. The report is still required. Worker tools cannot change this setting.
+
+## Agent tools
+
+- The planner and manager get all coordination tools. Only workers get `report` and `done`, and only reviewers get `findings`. Each role submits its own work.
+- Tools are exposed over MCP when the harness can register a server for a single launch, and as native tools otherwise (omp: through its extension).
+- The CLI remains the interface for humans.
+
+## Events
+
+- **Inbound**: each harness adapter translates native hooks into a small shared event set.
+- **Outbound**: user-configured handlers run on wavedev events.
+- Adapters may also emit extra events under their own namespace (`<harness>.<event>`); the built-in adapters do not. The core never depends on them.
+- `file.edited` is a shared event, mapped from each harness's edit tools. It records which files each guide's chats edited. Changes made through the shell are not seen.
+- Hooks are registered per launch where the harness allows it. Codex only runs hooks that the user has trusted, so `wavedev setup codex` writes them once into `~/.codex/hooks.json`, where the user trusts them once. They do nothing unless the chat is managed by wavedev (`WAVEDEV_CHAT` is set).
+- By default, guide completion, review completion, and a trigger firing or failing produce `[wavedev]` notices. They go to the frontend's status display where supported and to a live manager pane when it can receive text and is not waiting for input. Outbound handlers receive the events. The planner checks state through tools instead of receiving notices.
+
+## Profiles (two levels)
+
+- **Chat profiles** are not tied to roles. Planning and implementation can use different models or harnesses.
+  - A profile selects a harness and model. It can add prompt content such as skill instructions, override the role's prompt template and pass through native `args`, `env` and `files`.
+  - `config` supplies harness-specific settings: for example, `prewalk` in `omp.yml`, custom Claude hooks alongside wavedev's hooks, or Codex `-c` overrides.
+- **Wave profiles** describe a way of working, such as a focus on user-facing details or on implementation. The resolved settings select one chat profile per role (`planner`, `manager`, `plan`, `impl`, `review`, `ask`). A wave profile can also skip planning (`plan = false`) or add outbound handlers (`[[on]]`).
+- Both kinds of profile can be defined at every config layer. A guide can override its wave profile or individual settings in front matter.
+
+## Defaults
+
+- Shipped defaults do not require personal skills or workflows. Put those choices in user profiles.
+- Prompt templates can be overridden.
+
+## Git
+
+- Isolation is `none` (the default), `wave` (one worktree per wave), or `guide` (one worktree and branch per guide).
+- Isolation is configurable per wave and per guide. The user, planner or manager can change it until implementation starts. After that it is fixed.
+- Do not assume guides must run in parallel or in sequence. Some projects allow only one live environment at a time.
+- Wave and guide worktrees use branches named `wavedev/<wave>/wave` and `wavedev/<wave>/<id>`. The extra `/wave` lets both modes coexist: git cannot store a `wavedev/<wave>` branch alongside `wavedev/<wave>/<id>`.
+  - The default worktree directory is `<repo>/.wavedev-worktrees/<wave>/<id>` (or `…/<wave>/wave`). It is configurable. When the worktree directory is inside the repo, wavedev excludes it through the repo's `.git/info/exclude`.
+  - The user or manager merges back with plain git. Nothing merges or disappears automatically. `wavedev worktree remove` keeps the branch unless explicitly asked to delete it.
+- The base commit is taken when implementation starts: at plan approval, or at start when there is no plan step. This is the same moment isolation becomes fixed.
+- Commits:
+  - The implementer commits its own work, following configurable `commit.rules`.
+  - wavedev records the base and head. At `done`, it claims commits in that range that no guide has claimed yet.
+  - The commit instruction can be disabled per wave or per guide. In that case, `done` saves any changes as a patch from the base commit to the working tree, including untracked files but excluding the wave directory.
+  - The manager can commit on request. Its instructions require the user to confirm the paths first. wavedev proposes paths from `file.edited` and flags files edited by multiple guides as shared commit candidates.
+  - A commit can be attributed to more than one guide, for files that several guides edited.
+  - With isolation `none`, some git bookkeeping is left to the user (parallel guides, a dirty tree). wavedev does not go out of its way to solve attribution.
+
+## Change audit
+
+- Record guide and index edits, scope changes, and guides added, split, merged or dropped. Per-guide overrides made with `wavedev set` have their own settings history.
+- Hand edits stay possible. The planner edits files directly and calls `record_change` with a reason. Drift detection catches unrecorded edits and flags them as “reason missing”.
+- A change entry links the versions before and after the edit. It records a short reason and the author (user or chat) when known, and can link to the question that prompted the change.
+- A worker's state records the guide version at plan start, plan approval, implementation start and completion, as applicable.
+- Versions live in a **separate git repo**: its git dir is separate, and its working tree is the wave dir. By default it is `.wavedev/history.git`, so the wave stays self-contained. A setting can move it outside the wave dir. It never touches the project repo.
+- The version store tracks every human-facing file: the index, the guides, reports, and findings.
+- wavedev writes `.wavedev/.gitignore`, so a repo that tracks the wave dir ignores the version store and the machine-local state.
+- wavedev saves versions at meaningful points, including worker starts, plan approvals, completion, explicit amendments, reports, findings and detected drift.
+- **No separate decision log.** A decision becomes part of the wave when it lands in a guide or the index. The amendment's reason is the record. Smaller choices stay in the conversation and any exported transcript.
+- Keep human-facing files to the index, guides, one report per guide and review findings. The index and guides are free-form. Agents submit reports and findings through tools that enforce their shape. Reports contain a short summary and checks run, not a file list. Keep machine state in `.wavedev/`.
+
+## Guides
+
+- A guide's ID is its filename number `NN` and never changes.
+  - For a split, give the new guides the next free numbers and record `split_from`.
+  - A merge keeps one guide and marks the others as dropped, with `merged_into`.
+- A dropped guide stays in place, marked `status: dropped` with its reason in front matter. Every wavedev action respects that: `start` refuses to start it, triggers and reviews skip it, and status views hide it unless asked.
+- `depends_on` is optional. Status shows the dependencies. Under `guide` isolation, a new branch starts from the first dependency's branch if available. Dependencies never schedule work.
+
+## Reviews
+
+- The review diff combines the guides' claimed commits or saved patches. Shared commits and identical patches appear only once.
+- The reviewer gets the guide version each worker had at done.
+- Findings keep the per-guide `## <id>` sections plus `## unrelated`, and the `findings` tool enforces that shape.
+
+## State
+
+- Keep waves file-based and self-contained by default. No SQLite. Separate shareable files from machine-local state such as pane handles, run scripts and hook errors.
+- File locking keeps hooks and commands from overwriting one another's changes.
+- Keep each guide's chat history (harness, role, model and session ID), approved plan when the harness supplies it, report, base and head commits, and commit claims.
+- When a chat ends, wavedev exports its harness transcript into the wave in compressed form if available. Export can be disabled per wave.
+- **Schema versioning and mid-wave migration.** JSON state files carry `schema_version`. Config files accept an optional `schema_version`, and append-only JSONL records use `v`. Readers upgrade older state in memory and reject unsupported newer versions. `wavedev migrate` locks the wave, validates the state and replaces each JSON file atomically. It leaves the logs intact.
+
+## Configuration
+
+Settings apply in this order, from lowest to highest priority (see [design §5](design.md#5-config)):
+
+1. Shipped defaults.
+2. User config (`~/.config/wavedev/config.toml`).
+3. Directory-level `wavedev.toml` files. Walk up from the wave directory, stopping before `$HOME` or after a file with `root = true`. The nearest file wins, so waves can inherit project settings.
+4. Wave config (`.wavedev/config.toml`).
+5. Guide front matter.
+6. Per-guide runtime overrides (`wavedev set`, stored in guide state).
+7. Environment variables (`WAVEDEV_*`).
+8. Command flags.
+
+The `session` setting names the tmux or Tern session. The default, `wave-{wave}`, gives each wave its own session.

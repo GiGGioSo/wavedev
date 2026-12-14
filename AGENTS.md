@@ -1,17 +1,17 @@
 # AGENTS.md
 
-`wavedev` v1.0 — file-based, daemonless orchestrator for parallel agent chats.
+`wavedev` — file-based, daemonless orchestrator for parallel agent chats.
 
 ## Source of Truth
-- `DECISIONS.md` (what/why) and `DESIGN.md` (how). If they disagree, `DECISIONS.md` wins.
-- `ROADMAP.md` tracks milestone order, exit criteria, and current status. Work only on the active milestone; do not pull forward later steps.
+- [`docs/decisions.md`](docs/decisions.md) (what/why) and [`docs/design.md`](docs/design.md) (how). If they disagree, `docs/decisions.md` wins.
+- [`ROADMAP.md`](ROADMAP.md) lists planned milestones. Work only on the milestone you were given; do not pull later ones forward.
 
 ## Hard Boundaries
-- **Stack:** Python ≥ 3.11, `pyproject.toml`. Only runtime dependency is `PyYAML` (dev deps like `pytest` belong in `[dependency-groups]` / optional extras). Do not add runtime dependencies.
-- **Layering:** `src/wavedev/core/` must never import `src/wavedev/adapters/` or harness/frontend specifics. Adapters plug in through the §8/§9 interfaces.
+- **Stack:** Python ≥ 3.11, `pyproject.toml`. Only runtime dependency is `PyYAML` (dev deps like `pytest` belong in `[dependency-groups]`). Do not add runtime dependencies.
+- **Layering:** `src/wavedev/core/` must never import `src/wavedev/adapters/` or harness/frontend specifics. Adapters plug in through the interfaces in `docs/design.md` §8/§9.
 - **State split:** Machine-local data (pane handles, run scripts, locks, logs, harness source `transcript_path`) goes in `.wavedev/local/` only. Shareable files stay portable.
 - **Front matter:** Wavedev writes only `status`, `dropped_reason`, `merged_into`, `split_from` to guide YAML front matter (line-level edits preserving comments). Per-guide runtime overrides (`set`) go in `guides/NN.json`.
-- **No PoC migration:** Clean break from the v0.1 PoC (`~/work/wavedev`); do not add PoC compatibility shims. For v1.0+ format evolution, use explicit `schema_version` migrations (`DESIGN.md` §4.8).
+- **Format changes:** Evolve persisted formats only through explicit `schema_version` migrations in `core/migrate.py` (`docs/design.md` §4.8); no compatibility code elsewhere.
 
 ## Commands
 - Focused run while iterating: `uv run pytest tests/<file>.py`
@@ -39,4 +39,4 @@ Tests must prove real contracts with minimal, non-brittle machinery.
 
 ## Workflow
 - Keep diffs minimal and boring; no speculative abstractions, unused options, or "for later" hooks.
-- Update `ROADMAP.md` status only in the commit that satisfies the milestone's exit criteria and passes tests.
+- Update `ROADMAP.md` in the commit that ships or changes a milestone, once tests pass.
