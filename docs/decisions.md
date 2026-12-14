@@ -17,11 +17,20 @@ wavedev is for developers who work directly with several coding agents. A **wave
 ## Architecture
 
 - **Core** owns the wave and guide model, lifecycle, event bus, git operations and state store. It works through adapter interfaces rather than depending on specific harnesses or frontends.
+- **Small footprint as a product goal:** keep the codebase compact (~3.7k LOC, single `PyYAML` runtime dependency, single-file ~50–220 LOC adapters) so users and their agents can read, customize, or write new adapters in one session.
 - **Adapters** are Python modules. Built-in and user adapters follow the same contracts so users can add integrations without changing the core.
   - Harness adapters connect wavedev to coding agents: `claude`, `codex` and `omp`.
   - Frontend adapters host interactive chats: `tmux`, `tern` and `none`.
+  - **Outbound integrations & future extensions:** simple reactive sync (notifications, Notion/Linear/Slack status updates) runs today via `[[on]]` shell handlers. Planned `extension` adapters (`M14`) add ordered `events.jsonl` cursor catch-up, isolated `.wavedev/ext/<name>.json` state, and optional role-scoped tools without introducing a daemon or coupling `core/` to any tracker or forge.
 - **No frontend** (`none`) is deliberately minimal. The user opens chats in a terminal and types messages there. wavedev tracks the chats but cannot type into them, even when they are open. Use tmux for a lightweight frontend with message delivery.
-- **Packaging** uses `pyproject.toml` and Python 3.11 or newer. Install with `uv tool install` or `pipx`. The only runtime dependency is PyYAML, for guide front matter (YAML between `---` lines).
+- **Packaging, versioning & licensing:** `pyproject.toml` with Python ≥ 3.11 and `PyYAML` as the sole runtime dependency, following **Semantic Versioning** from `v1.0.0`. Licensed under **Apache-2.0** so teams can adopt wavedev and write private internal adapters importing `wavedev.core` with zero copyleft friction, while keeping an explicit patent grant and modified-file attribution.
+- **Same-UID trust model:** wavedev is daemonless and runs under the user's UID, so environment checks (`WAVEDEV_CHAT`) are guardrails against accidental agent calls and sandboxed MCP escapes, never adversarial OS isolation. For that reason, `sh` triggers are human-CLI only (no brittle agent approval gate), and `setup`/`init`/`doctor` load only built-ins and `~/.config/wavedev/adapters/`, never untrusted repo `adapters_path` plugins.
+
+## Installation & onboarding
+
+- **Agent-native setup:** instead of a TUI wizard, wavedev bundles two skills (`wavedev-onboarding` and `wavedev-adapter`). `wavedev-onboarding` audits the user's installed tools, non-secret harness configs, personal rules/skills, and repo conventions to co-design a workflow; `wavedev-adapter` scaffolds custom single-file adapters.
+- **Single idempotent entry point:** `wavedev init` installs/refreshes bundled skills, runs `setup()` for configured trusted harnesses, and runs `wavedev doctor` (which detects stale skills and gives first-run guidance when unconfigured).
+- **Auditable bootstrapper:** `install.sh` is a thin POSIX `sh` script pinned to a release tag, supporting `--dry-run` and a `uv` → `pipx` → stdlib `venv` fallback. It never uses `sudo` and never edits shell rc files.
 
 ## Lifecycle
 
@@ -70,6 +79,7 @@ wavedev is for developers who work directly with several coding agents. A **wave
 - Adapters may also emit extra events under their own namespace (`<harness>.<event>`); the built-in adapters do not. The core never depends on them.
 - `file.edited` is a shared event, mapped from each harness's edit tools. It records which files each guide's chats edited. Changes made through the shell are not seen.
 - Hooks are registered per launch where the harness allows it. Codex only runs hooks that the user has trusted, so `wavedev setup codex` writes them once into `~/.codex/hooks.json`, where the user trusts them once. They do nothing unless the chat is managed by wavedev (`WAVEDEV_CHAT` is set).
+- **Caller vs. event-subject env separation:** `WAVEDEV_CHAT` always identifies the *caller* running a wavedev process (enforcing role checks on mutating CLI commands), whereas `[[on]]` handlers and `sh` triggers receive `WAVEDEV_EVENT_CHAT` for the chat that emitted the event so trusted user handlers never inherit a worker's restricted role.
 - By default, guide completion, review completion, and a trigger firing or failing produce `[wavedev]` notices. They go to the frontend's status display where supported and to a live manager pane when it can receive text and is not waiting for input. Outbound handlers receive the events. The planner checks state through tools instead of receiving notices.
 
 ## Profiles (two levels)
@@ -82,8 +92,9 @@ wavedev is for developers who work directly with several coding agents. A **wave
 
 ## Defaults
 
-- Shipped defaults do not require personal skills or workflows. Put those choices in user profiles.
-- Prompt templates can be overridden.
+- **Neutral defaults ≠ empty prompts:** shipped role prompts (`planner`, `manager`, `plan`, `impl`, `review`) include wavedev's own neutral workflow methodology (repo-first research, outcome-sized guides, read-only planning before approval, snapshot-based review, direction-only manager) so a fresh install is immediately productive.
+- Personal skills, rubrics, and taste (e.g. `ponytail`, `grill-me`) stay out of shipped defaults and belong in user profiles (`include`).
+- Prompt templates can be overridden per wave, directory, user, or chat profile.
 
 ## Git
 
@@ -135,7 +146,7 @@ wavedev is for developers who work directly with several coding agents. A **wave
 - File locking keeps hooks and commands from overwriting one another's changes.
 - Keep each guide's chat history (harness, role, model and session ID), approved plan when the harness supplies it, report, base and head commits, and commit claims.
 - When a chat ends, wavedev exports its harness transcript into the wave in compressed form if available. Export can be disabled per wave.
-- **Schema versioning and mid-wave migration.** JSON state files carry `schema_version`. Config files accept an optional `schema_version`, and append-only JSONL records use `v`. Readers upgrade older state in memory and reject unsupported newer versions. `wavedev migrate` locks the wave, validates the state and replaces each JSON file atomically. It leaves the logs intact.
+- **Schema versioning and mid-wave migration:** supporting the Semantic Versioning compatibility promise, existing waves keep working across upgrades (including mid-wave). JSON state files carry `schema_version`, config files accept an optional `schema_version`, and append-only JSONL records use `v`. Readers upgrade older state in memory and reject unsupported newer versions. `wavedev migrate` locks the wave, validates the state and replaces each JSON file atomically without rewriting append-only logs.
 
 ## Configuration
 
