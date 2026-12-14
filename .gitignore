@@ -3,3 +3,5 @@ __pycache__/
 *.egg-info/
 dist/
 .omp/
+.ruff_cache/
+.pytest_cache/

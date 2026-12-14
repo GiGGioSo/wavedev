@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/banner.jpg" alt="Detail of Kazimir Malevich, The Knife Grinder (1912–13)" width="100%">
+</p>
+
 # wavedev
 
 [![CI](https://github.com/GiGGioSo/wavedev/actions/workflows/ci.yml/badge.svg)](https://github.com/GiGGioSo/wavedev/actions/workflows/ci.yml)
@@ -5,38 +9,43 @@
 Run parallel agent chats on one project, coordinated through plain files.
 
 - A **wave** is a folder of numbered Markdown guides (`01_*.md`, `02_*.md`, …).
-- A **planner** chat shapes the guides; each guide gets a **worker** chat; an optional **manager** handles routine ops.
-- Chats run in `tmux`, Tern, or your own terminal, with Claude Code (`claude`), Codex (`codex`), or Oh My Pi (`omp`).
-- No daemon, no database: state is files under the wave.
-
-Docs: [design](docs/design.md) (how it works), [decisions](docs/decisions.md) (why), [roadmap](ROADMAP.md).
+- A **planner** chat shapes the guides, each guide gets a **worker** chat, and an optional **manager** handles routine ops.
+- Chats run in tmux, Tern, or your own terminal, with Claude Code (`claude`), Codex (`codex`), or Oh My Pi (`omp`).
+- No daemon, no database: all state is files under the wave.
 
 ## Install
 
-Needs `git`, Python ≥ 3.11 (`uv` brings its own), and at least one agent CLI: `claude`, `codex`, or `omp`. `tmux` (the default frontend) or `tern` is recommended.
+```sh
+curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.0.0/install.sh | sh
+```
+
+The [script](install.sh) installs with `uv`, else `pipx`, else a Python venv, then runs `wavedev init`. It never uses `sudo` or edits your shell profile.
+
+You need `git` and at least one agent CLI (`claude`, `codex`, or `omp`). tmux or Tern is recommended.
+
+<details>
+<summary>Other ways to install</summary>
+
+Preview the script first:
+
+```sh
+cd "$(mktemp -d)"
+curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.0.0/install.sh -o install.sh
+less install.sh
+sh install.sh --dry-run   # prints every command, runs nothing
+sh install.sh
+```
+
+With `uv` or `pipx` directly (Python ≥ 3.11):
 
 ```sh
 uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.0.0 && wavedev init
-```
-
-<details>
-<summary>Other ways: pipx, install script, agent, checkout</summary>
-
-```sh
-# pipx
 pipx install git+https://github.com/GiGGioSo/wavedev.git@v1.0.0 && wavedev init
-
-# install script: uses uv, else pipx, else a venv; no sudo, no shell-profile edits
-curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.0.0/install.sh | sh
-# …or inspect and preview first
-f="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.0.0/install.sh -o "$f" &&
-  less "$f" && sh "$f" --dry-run && sh "$f"
-
-# from a checkout
-uv tool install . && wavedev init
 ```
 
-Or paste this into Claude Code, Codex, or omp:
+From a checkout: `uv tool install . && wavedev init`.
+
+Or let your agent do it. Paste into Claude Code, Codex, or omp:
 
 ```text
 Install wavedev with `uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.0.0`, run `wavedev init`, then use the wavedev-onboarding skill to set me up.
@@ -44,15 +53,13 @@ Install wavedev with `uv tool install git+https://github.com/GiGGioSo/wavedev.gi
 
 </details>
 
-`wavedev init` installs the agent skills, sets up the harnesses your config uses, and checks everything. Re-run it after writing or changing config, and after upgrades.
+`wavedev init` installs the agent skills, sets up the harnesses your config uses, and checks everything. Re-run it after changing config or upgrading.
 
-## Set up
+## Get started
 
-Ask your agent to **use the `wavedev-onboarding` skill**. It looks at your tools and repo, proposes a config, and writes it after you approve.
+**1. Configure.** Ask your agent to use the **`wavedev-onboarding`** skill. It looks at your tools and repo, proposes a config, and writes it once you approve. Using Codex? Trust wavedev's hooks once in Codex `/hooks`.
 
-Using Codex? Trust wavedev's hooks once in Codex `/hooks`. If you reinstall wavedev somewhere else, run `wavedev setup codex` again.
-
-## Use
+**2. Run a wave.**
 
 ```sh
 cd ~/src/myproject
@@ -65,34 +72,70 @@ wavedev when 01 02 done -- review 01 02 --route each
 wavedev manager               # optional helper chat
 ```
 
-Already in an agent chat? Run `wavedev up ~/waves/auth`, exit the chat, then `wavedev open planner` to continue it as the planner. `wavedev --help` lists everything.
+Already in an agent chat? Run `wavedev up ~/waves/auth`, exit the chat, then `wavedev open planner` to continue it as the planner. `wavedev --help` lists every command.
 
-## Config
+## Configure
 
-Most people need only `~/.config/wavedev/config.toml`. You can also put `wavedev.toml` files above a wave or a `.wavedev/config.toml` inside one; config is found from the wave folder upward, not from your repo.
+Most setups need one file, `~/.config/wavedev/config.toml`. Two ideas cover most of it:
+
+- **Chat profiles** (`[chats.<name>]`): a harness and a model, plus optional prompt files and native harness settings.
+- **Wave profiles** (`[profiles.<name>]`): which chat profile each role uses (`planner`, `manager`, `plan`, `impl`, `review`, `ask`), plus settings such as skipping the plan phase.
 
 ```toml
-frontend = "tmux"            # tmux | tern | none
-isolation = "none"           # none | wave | guide (git worktrees)
+frontend = "tmux"                     # tmux | tern | none
+isolation = "guide"                   # none | wave | guide (one git worktree per guide)
 
-[profiles.default.roles]     # which chat each role uses
-impl = "fast"
+[commit]
+rules = "@/home/me/rules/commits.md"  # inline text or "@path"
+
+# Chat profiles. model = "<name>:<effort>"
+[chats.default]
+harness = "claude"
+model = "opus:high"
 
 [chats.fast]
 harness = "codex"
-model = "gpt-5.5"
+model = "gpt-5.5:medium"
+include = ["@/home/me/rules/style.md"]    # appended to the role prompt
 
-[[on]]                       # runs outside the agent sandbox: trusted commands only
-event = "guide.done"
+[chats.cheap]
+harness = "claude"
+model = "haiku"
+
+[chats.default.config.hooks]          # merged into Claude's settings.json
+Stop = [{ hooks = [{ type = "command", command = "say done" }] }]
+
+# Wave profiles. Unlisted roles keep their defaults.
+[profiles.default.roles]
+impl = "fast"
+
+[profiles.quick]                      # wavedev plan ~/waves/x --profile quick
+plan = false                          # workers start implementing right away
+isolation = "none"
+
+# Notifications: run a command on events (outside the agent sandbox)
+[[on]]
+event = "guide.done"                  # globs work: "guide.*"
 run = "ntfy publish wave '{guide} done'"
 ```
 
-Full reference and merge order: [design §5](docs/design.md#5-config).
+`@` paths are absolute or relative to the wave folder.
 
-## Upgrading waves
+Settings can also change per wave or per guide:
 
-Older waves keep working. To rewrite one at the current format: `wavedev migrate --wave ~/waves/auth`.
+| Where | Example |
+|---|---|
+| `wavedev.toml` in a folder above your waves | `root = true` plus shared settings for every wave under it |
+| `<wave>/.wavedev/config.toml` | settings for one wave |
+| guide front matter | `profile: quick` or `code_changes: false` at the top of `03_docs.md` |
+| `wavedev set <guide> <key> <value>` | `wavedev set 03 profile quick` |
+| environment | `WAVEDEV_FRONTEND=none wavedev start 01` |
 
-## Contributing
+Config is found from the wave folder upward, never from your repo or current directory. Full reference, defaults and merge order: [design §5](docs/design.md#5-config).
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under [Apache-2.0](LICENSE).
+## More
+
+- [Design](docs/design.md) (how it works), [decisions](docs/decisions.md) (why), [roadmap](ROADMAP.md).
+- Older waves keep working after upgrades; `wavedev migrate --wave <dir>` rewrites one at the current format.
+- Custom terminals or agent CLIs: one Python file in `~/.config/wavedev/adapters/`; the `wavedev-adapter` skill walks your agent through it.
+- [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE) · Banner: Kazimir Malevich, *The Knife Grinder (Principle of Glittering)*, 1912–13, public domain.
