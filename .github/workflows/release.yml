@@ -1,0 +1,213 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: git config --global user.name CI && git config --global user.email ci@example.invalid
+      - name: Verify release version and extract notes
+        id: release
+        shell: python
+        run: |
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          version = tag.removeprefix("v")
+          project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+          assert project["version"] == version, f"{tag} does not match pyproject.toml"
+          pin = 'version="${WAVEDEV_VERSION:-' + version + '}"'
+          assert any(line.strip() == pin for line in Path("install.sh").read_text().splitlines()), (
+              f"install.sh must set {pin}"
+          )
+          changelog = Path("CHANGELOG.md").read_text()
+          heading = re.search(rf"^## \[{re.escape(version)}\].*$", changelog, re.MULTILINE)
+          assert heading, f"Missing CHANGELOG.md heading for {tag}"
+          notes = re.split(r"^## ", changelog[heading.end():], maxsplit=1, flags=re.MULTILINE)[0].strip()
+          Path("dist").mkdir(exist_ok=True)
+          Path("dist/release-notes.md").write_text(notes)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"version={version}", file=output)
+              print(f"tag={tag}", file=output)
+      - run: uv lock --check
+      - run: sh -n install.sh
+      - run: uv run ruff check .
+      - run: uv run pytest
+      - name: Build distributions and smoke-test installed wheel
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          uv build --out-dir dist/pypi
+          rm -f dist/pypi/.gitignore
+          uv venv .smoke-venv
+          uv pip install --python .smoke-venv/bin/python dist/pypi/*.whl
+          cli=.smoke-venv/bin/wavedev
+          actual=$("$cli" --version)
+          test "$actual" = "wavedev $VERSION"
+          skills=$("$cli" skills path)
+          prompts=$("$cli" prompts path)
+          ls "$skills"/*/SKILL.md "$prompts"/*.md
+      - name: Assemble release assets
+        run: |
+          mkdir -p dist/release
+          cp dist/pypi/* install.sh dist/release/
+          (cd dist/release && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pypi-dist
+          path: dist/pypi/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: |
+            dist/release/*
+            dist/release-notes.md
+
+  publish-pypi:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/wavedev
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pypi-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+
+  github-release:
+    needs: [verify, publish-pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist/
+      - name: Publish GitHub release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/release/* --clobber
+          elif test -s dist/release-notes.md; then
+            gh release create "$TAG" --title "$TAG" --verify-tag --notes-file dist/release-notes.md dist/release/*
+          else
+            gh release create "$TAG" --title "$TAG" --verify-tag --generate-notes dist/release/*
+          fi
+
+  update-homebrew:
+    needs: [verify, publish-pypi]
+    runs-on: ubuntu-latest
+    env:
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - if: env.TAP_TOKEN == ''
+        run: echo 'HOMEBREW_TAP_TOKEN is not set; skipping the Homebrew tap update.'
+      - uses: actions/checkout@v4
+        if: env.TAP_TOKEN != ''
+        with:
+          persist-credentials: false
+      - name: Generate Homebrew formula from PyPI source distributions
+        if: env.TAP_TOKEN != ''
+        shell: python
+        run: |
+          import json
+          import os
+          import time
+          import tomllib
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          def sdist(name, version, attempts=1):
+              url = f"https://pypi.org/pypi/{name}/{version}/json"
+              for attempt in range(attempts):
+                  if attempt:
+                      time.sleep(5)
+                  try:
+                      with urllib.request.urlopen(url, timeout=10) as response:
+                          files = json.load(response)["urls"]
+                  except urllib.error.HTTPError as error:
+                      if error.code == 404:
+                          continue
+                      raise
+                  for file in files:
+                      if file["packagetype"] == "sdist":
+                          return file["url"], file["digests"]["sha256"]
+              raise SystemExit(f"No source distribution found at {url}")
+
+          url, sha = sdist("wavedev", os.environ["VERSION"], attempts=12)
+          packages = tomllib.loads(Path("uv.lock").read_text())["package"]
+          pyyaml = next(pkg["version"] for pkg in packages if pkg["name"] == "pyyaml")
+          yaml_url, yaml_sha = sdist("PyYAML", pyyaml)
+          Path("Formula").mkdir(exist_ok=True)
+          Path("Formula/wavedev.rb").write_text(f'''class Wavedev < Formula
+            include Language::Python::Virtualenv
+
+            desc "File-based, daemonless orchestrator for parallel agent chats"
+            homepage "https://github.com/GiGGioSo/wavedev"
+            url "{url}"
+            sha256 "{sha}"
+            license "Apache-2.0"
+
+            depends_on "python@3.13"
+
+            resource "pyyaml" do
+              url "{yaml_url}"
+              sha256 "{yaml_sha}"
+            end
+
+            def install
+              ENV["PYYAML_FORCE_LIBYAML"] = "0"
+              virtualenv_install_with_resources
+            end
+
+            def caveats
+              "Run `wavedev init` to install bundled skills, configure harnesses, and check prerequisites."
+            end
+
+            test do
+              assert_equal "wavedev #{{version}}", shell_output("#{{bin}}/wavedev --version").strip
+              system "#{{bin}}/wavedev", "--help"
+            end
+          end
+          ''')
+      - name: Update Homebrew tap
+        if: env.TAP_TOKEN != ''
+        run: |
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/GiGGioSo/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          cp Formula/wavedev.rb tap/Formula/
+          cd tap
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Formula/wavedev.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "wavedev ${VERSION}"
+            git push
+          fi

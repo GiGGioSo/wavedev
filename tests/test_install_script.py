@@ -2,12 +2,14 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "install.sh"
-PIN = "git+https://github.com/GiGGioSo/wavedev.git@v1.1.0"
+VERSION = tomllib.loads((SCRIPT.parent / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+PIN = f"wavedev=={VERSION}"
 HINT = 'export PATH="$HOME/.local/bin:$PATH"'
 
 
@@ -51,6 +53,12 @@ def test_dry_run_ladder(tmp_path, tools, command):
         assert f"python3 -I -m venv {venv}" in result.stdout
         assert f"mkdir -p {bin_dir}" in result.stdout
         assert f"ln -sfn {venv}/bin/wavedev {bin_dir}/wavedev" in result.stdout
+
+
+def test_version_overrides_pin(tmp_path):
+    result = preview(tmp_path, ["uv"], WAVEDEV_VERSION="9.9.9")
+    assert result.returncode == 0, result.stderr
+    assert "uv tool install --force wavedev==9.9.9" in result.stdout
 
 
 def test_local_checkout_overrides_pin_and_path_already_set(tmp_path):
@@ -98,4 +106,6 @@ def test_local_install(tmp_path, uv_cache):
     )
     subprocess.run([SCRIPT], cwd=tmp_path, env=env, check=True)
     assert (bin_dir / "wavedev").is_file()
+    output = subprocess.check_output([bin_dir / "wavedev", "--version"], cwd=tmp_path, env=env, text=True)
+    assert output.strip() == f"wavedev {VERSION}"
     assert (Path.home() / ".agents/skills/wavedev-onboarding/SKILL.md").is_file()

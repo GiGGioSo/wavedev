@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.jpg" alt="Detail of Kazimir Malevich, The Knife Grinder (1912–13)" width="100%">
+  <img src="https://raw.githubusercontent.com/GiGGioSo/wavedev/main/docs/banner.jpg" alt="Detail of Kazimir Malevich, The Knife Grinder (1912–13)" width="100%">
 </p>
 
 # wavedev
@@ -15,11 +15,27 @@ Run parallel agent chats on one project, coordinated through plain files.
 
 ## Install
 
+**PyPI (recommended, Python ≥ 3.11)**
+
 ```sh
-curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.1.0/install.sh | sh
+uv tool install wavedev && wavedev init
 ```
 
-The [script](install.sh) installs with `uv`, else `pipx`, else a Python venv, then runs `wavedev init`. It never uses `sudo` or edits your shell profile.
+Or use pipx: `pipx install wavedev && wavedev init`.
+
+**Homebrew (macOS and Linux)**
+
+```sh
+brew install GiGGioSo/tap/wavedev && wavedev init
+```
+
+**Shell installer (no uv or Homebrew needed)**
+
+```sh
+curl -fsSL https://github.com/GiGGioSo/wavedev/releases/latest/download/install.sh | sh
+```
+
+The [installer](https://github.com/GiGGioSo/wavedev/blob/main/install.sh) uses `uv`, `pipx`, or a Python virtual environment, then runs `wavedev init`. It never uses `sudo` or edits your shell profile.
 
 You need `git` and at least one agent CLI (`claude`, `codex`, or `omp`). tmux or Tern is recommended.
 
@@ -30,17 +46,10 @@ Preview the script first:
 
 ```sh
 cd "$(mktemp -d)"
-curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.1.0/install.sh -o install.sh
+curl -fsSL https://github.com/GiGGioSo/wavedev/releases/latest/download/install.sh -o install.sh
 less install.sh
-sh install.sh --dry-run   # prints every command, runs nothing
+sh install.sh --dry-run
 sh install.sh
-```
-
-With `uv` or `pipx` directly (Python ≥ 3.11):
-
-```sh
-uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.1.0 && wavedev init
-pipx install git+https://github.com/GiGGioSo/wavedev.git@v1.1.0 && wavedev init
 ```
 
 From a checkout: `uv tool install . && wavedev init`.
@@ -48,7 +57,7 @@ From a checkout: `uv tool install . && wavedev init`.
 Or let your agent do it. Paste into Claude Code, Codex, or omp:
 
 ```text
-Install wavedev with `uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.1.0`, run `wavedev init`, then use the wavedev-onboarding skill to set me up.
+Install wavedev with `uv tool install wavedev`, run `wavedev init`, then use the wavedev-onboarding skill to set me up.
 ```
 
 </details>
@@ -138,11 +147,11 @@ Settings can also change per wave or per guide:
 | `wavedev set <guide> <key> <value>` | `wavedev set 03 profile quick` |
 | environment | `WAVEDEV_FRONTEND=none wavedev start 01` |
 
-Wave settings are resolved from the wave folder upward. Full reference, defaults and merge order: [design §5](docs/design.md#5-config).
+Wave settings are resolved from the wave folder upward. Full reference, defaults and merge order: [design §5](https://github.com/GiGGioSo/wavedev/blob/main/docs/design.md#5-config).
 
 ## More
 
-- [Design](docs/design.md) (how it works), [decisions](docs/decisions.md) (why), [roadmap](ROADMAP.md).
+- [Design](https://github.com/GiGGioSo/wavedev/blob/main/docs/design.md) (how it works), [Decisions](https://github.com/GiGGioSo/wavedev/blob/main/docs/decisions.md) (why), [Roadmap](https://github.com/GiGGioSo/wavedev/blob/main/ROADMAP.md), [Changelog](https://github.com/GiGGioSo/wavedev/blob/main/CHANGELOG.md).
 - **Upgrades & compatibility:** Follows semantic versioning with versioned state and config schemas (`schema_version`) — existing waves keep working across upgrades (even mid-wave), and `wavedev migrate --wave <dir>` upgrades a wave's files in place.
 - Custom terminals or agent CLIs: one Python file in `~/.config/wavedev/adapters/`; the `wavedev-adapter` skill walks your agent through it.
-- [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE) · Banner: Kazimir Malevich, *The Knife Grinder (Principle of Glittering)*, 1912–13, public domain.
+- [Contributing](https://github.com/GiGGioSo/wavedev/blob/main/CONTRIBUTING.md) · [Apache-2.0](https://github.com/GiGGioSo/wavedev/blob/main/LICENSE) · Banner: Kazimir Malevich, *The Knife Grinder (Principle of Glittering)*, 1912–13, public domain.

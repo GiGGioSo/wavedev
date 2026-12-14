@@ -1,6 +1,6 @@
 # Roadmap
 
-wavedev v1.0.0 is released. These are the next planned milestones. Milestone IDs continue from the v1.0 work and are never reused.
+wavedev v1.x is released. These are the next planned milestones. Milestone IDs continue from the v1.0 work and are never reused.
 
 ## Next
 

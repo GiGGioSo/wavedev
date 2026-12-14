@@ -6,9 +6,20 @@ import sys
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from wavedev import cli
 from wavedev.core import guides, store
 from wavedev.core import wave as wave_mod
+
+
+@pytest.mark.parametrize("flag", ["--version", "-V"])
+def test_version(flag, capsys):
+    expected = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())["project"]["version"]
+    with pytest.raises(SystemExit) as exc:
+        cli.main([flag])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.strip() == f"wavedev {expected}"
 
 
 def test_status_and_active_wave(tmp_path, monkeypatch, capsys):

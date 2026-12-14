@@ -2,10 +2,30 @@ name: CI
 on: [push, pull_request]
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13"]
+        include:
+          - os: macos-latest
+            python: "3.13"
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
       - run: git config --global user.name CI && git config --global user.email ci@example.invalid
+      - run: uv lock --check
+      - run: sh -n install.sh
       - run: uv run ruff check .
       - run: uv run pytest
+      - name: Smoke-test installed wheel
+        run: |
+          uv build --out-dir dist-ci
+          uv venv .smoke-venv
+          uv pip install --python .smoke-venv/bin/python dist-ci/*.whl
+          .smoke-venv/bin/wavedev --version
+          .smoke-venv/bin/wavedev skills path
+          .smoke-venv/bin/wavedev prompts path

@@ -251,11 +251,23 @@ def _tool(args):
     return 0
 
 
+class _VersionAction(argparse.Action):
+    def __init__(self, option_strings, dest=argparse.SUPPRESS, default=argparse.SUPPRESS, help="show program's version number and exit"):
+        super().__init__(option_strings=option_strings, dest=dest, default=default, nargs=0, help=help)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        from importlib.metadata import version
+
+        print(f"{parser.prog} {version('wavedev')}")
+        parser.exit()
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--wave", metavar="PATH", default=argparse.SUPPRESS)
     parser = argparse.ArgumentParser(prog="wavedev", parents=[common])
+    parser.add_argument("-V", "--version", action=_VersionAction)
     commands = parser.add_subparsers(dest="command", required=True)
 
     def command(name, help):

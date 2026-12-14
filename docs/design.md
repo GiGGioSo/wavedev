@@ -497,6 +497,7 @@ Notes:
 
 ### Setup and maintenance commands
 
+- `wavedev --version` (`-V`) prints the installed package version and exits.
 - `wavedev init` runs `setup()` for configured harnesses that provide it, installs or refreshes the bundled skills, then runs `doctor` and returns its exit status. It is safe to repeat after upgrades. Without a wave or config file it skips harness setup.
 - `wavedev skills path` prints the bundled skills directory. `wavedev skills install` replaces `wavedev`, `wavedev-onboarding` and `wavedev-adapter` in `~/.agents/skills` and, if their parent directories exist, `~/.claude/skills` and `~/.codex/skills`. `--dir <path>` selects a single destination instead.
 - `wavedev prompts path` prints the bundled prompts directory. `wavedev prompts copy [NAME ...] [--dir DIR] [--force]` copies named templates (with or without `.md`), or all if none are named, and prints each written path. Before writing anything it rejects unknown names, destinations overlapping the bundled directory and, unless `--force` is given, existing target files.

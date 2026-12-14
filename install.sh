@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install wavedev for this user and run init. Use --dry-run to preview.
-# WAVEDEV_SRC selects a local checkout instead of WAVEDEV_REPO at WAVEDEV_REF.
+# WAVEDEV_SRC selects a local checkout or URL instead of PyPI wavedev==WAVEDEV_VERSION.
 # Never uses sudo or edits shell profiles. Everything runs from main, so a truncated download runs nothing.
 set -eu
 
@@ -21,9 +21,8 @@ main() {
         exit 2
     fi
 
-    repo="${WAVEDEV_REPO:-https://github.com/GiGGioSo/wavedev.git}"
-    ref="${WAVEDEV_REF:-v1.1.0}"
-    spec="${WAVEDEV_SRC:-git+$repo@$ref}"
+    version="${WAVEDEV_VERSION:-1.2.0}"
+    spec="${WAVEDEV_SRC:-wavedev==$version}"
     local_bin="$HOME/.local/bin"
 
     if command -v uv >/dev/null 2>&1; then
