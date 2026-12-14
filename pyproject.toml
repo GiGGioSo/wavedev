@@ -5,6 +5,8 @@ build-backend = "hatchling.build"
 [project]
 name = "wavedev"
 version = "1.0.0"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["PyYAML"]
 
