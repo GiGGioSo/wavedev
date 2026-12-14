@@ -40,6 +40,7 @@ manager = true                             # send [wavedev] notices to manager p
 events = ["guide.done", "review.done", "trigger.fired", "trigger.failed"]
 
 # Outbound handlers (run via `sh -c` in repo, outside harness sandbox, event JSON on stdin):
+# Env: WAVEDEV_WAVE, WAVEDEV_REPO, WAVEDEV_EVENT, WAVEDEV_GUIDE, WAVEDEV_EVENT_CHAT
 # [[on]]
 # event = "guide.done"                     # fnmatch glob: "guide.*", "claude.*"
 # run = "ntfy publish wave '{guide} done'" # {guide} is two-digit guide ID or empty
@@ -143,3 +144,16 @@ isolation = "wave"
 [commit]
 rules = "@/Users/you/src/myproject/docs/commit-rules.md"
 ```
+
+### 4. Notifications & External Sync (`[[on]]` Handlers)
+```toml
+[[on]]
+event = "guide.done"
+run = "osascript -e 'display notification \"Guide {guide} done\" with title \"wavedev\"'"
+
+[[on]]
+event = "guide.*"
+run = "uv run --with notion-client /Users/you/.config/wavedev/hooks/notion_sync.py"
+```
+
+After writing or editing config, run `wavedev init` to refresh bundled skills, register configured harness hooks (e.g. Codex), and run `wavedev doctor`.
