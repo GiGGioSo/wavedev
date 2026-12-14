@@ -28,7 +28,7 @@ wavedev is for developers who work directly with several coding agents. A **wave
 
 ## Installation & onboarding
 
-- **Agent-native setup:** instead of a TUI wizard, wavedev bundles two skills (`wavedev-onboarding` and `wavedev-adapter`). `wavedev-onboarding` audits the user's installed tools, non-secret harness configs, personal rules/skills, and repo conventions to co-design a workflow; `wavedev-adapter` scaffolds custom single-file adapters.
+- **Agent-native setup and operation:** wavedev bundles three skills. `wavedev` lets users start a wave, adopt the current chat as its planner, or operate a wave from any chat without memorizing CLI syntax. `wavedev-onboarding` audits installed tools, non-secret harness configs, personal rules/skills, and repo conventions to design a config with the user instead of a TUI wizard. `wavedev-adapter` scaffolds custom single-file adapters.
 - **Single idempotent entry point:** `wavedev init` installs/refreshes bundled skills, runs `setup()` for configured trusted harnesses, and runs `wavedev doctor` (which detects stale skills and gives first-run guidance when unconfigured).
 - **Auditable bootstrapper:** `install.sh` is a thin POSIX `sh` script pinned to a release tag, supporting `--dry-run` and a `uv` → `pipx` → stdlib `venv` fallback. It never uses `sudo` and never edits shell rc files.
 
@@ -93,8 +93,8 @@ wavedev is for developers who work directly with several coding agents. A **wave
 ## Defaults
 
 - **Neutral defaults ≠ empty prompts:** shipped role prompts (`planner`, `manager`, `plan`, `impl`, `review`) include wavedev's own neutral workflow methodology (repo-first research, outcome-sized guides, read-only planning before approval, snapshot-based review, direction-only manager) so a fresh install is immediately productive.
+- Prompt templates can be overridden per wave, directory, user, or chat profile. `wavedev prompts copy` leaves the originals untouched and puts editable copies in `~/.config/wavedev/prompts/`. Use `--dir` for a wave's `.wavedev/prompts/` or a shared `wavedev-prompts/` folder. Delete a copy to remove that override.
 - Personal skills, rubrics, and taste (e.g. `ponytail`, `grill-me`) stay out of shipped defaults and belong in user profiles (`include`).
-- Prompt templates can be overridden per wave, directory, user, or chat profile.
 
 ## Git
 
@@ -154,7 +154,7 @@ Settings apply in this order, from lowest to highest priority (see [design §5](
 
 1. Shipped defaults.
 2. User config (`~/.config/wavedev/config.toml`).
-3. Directory-level `wavedev.toml` files. Walk up from the wave directory, stopping before `$HOME` or after a file with `root = true`. The nearest file wins, so waves can inherit project settings.
+3. Directory-level `wavedev.toml` files. Walk up from the wave directory, stopping before `$HOME` or after a file with `root = true`. The nearest file wins, so waves can inherit project settings. (`waves_dir`, used to resolve bare wave names before a wave path exists, walks up from the current directory instead.)
 4. Wave config (`.wavedev/config.toml`).
 5. Guide front matter.
 6. Per-guide runtime overrides (`wavedev set`, stored in guide state).

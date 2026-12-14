@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "install.sh"
-PIN = "git+https://github.com/GiGGioSo/wavedev.git@v1.0.1"
+PIN = "git+https://github.com/GiGGioSo/wavedev.git@v1.1.0"
 HINT = 'export PATH="$HOME/.local/bin:$PATH"'
 
 

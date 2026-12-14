@@ -20,6 +20,7 @@ schema_version = 1
 frontend = "tmux"                          # tmux | tern | none | <custom adapter>
 session = "wave-{wave}"                    # {wave} = wave.json id (defaults to wave dir name)
 repo = ""                                  # project repo path; "" = cwd when wave is created
+waves_dir = ""                             # bare wave names in plan/up/use (resolved from cwd upward; "" = cwd)
 add_dirs = []                              # extra directories passed to harnesses
 adapters_path = []                         # extra dirs searched for {harness,frontend}/*.py
 plan = true                                # false: `start` enters `impl` directly
@@ -70,14 +71,14 @@ model = "haiku"
 ```
 
 ## Pitfalls to Avoid
-- **`@path` does NOT expand `~`:** `prompts.py` resolves `@path` via `wave / path`. In `~/.config/wavedev/config.toml`, always use **absolute paths** (`@/Users/alice/...`), never `@~/...`. Relative `@rules.md` only works for wave-local files.
+- **`@path` does NOT expand `~`:** `prompts.py` resolves `@path` via `wave / path`. In `~/.config/wavedev/config.toml`, always use **absolute paths** (`@/absolute/path/to/rules.md`), never `@~/...`. Relative `@rules.md` only works for wave-local files.
 - **Keep configs minimal:** Only write keys that differ from `defaults.toml` (plus `schema_version = 1`).
 - **Native `config` deep-merge (`chats.<name>.config`):**
   - **Claude:** merged into launch `settings.json`; user `config.hooks` lists are preserved alongside wavedev's hooks.
   - **Codex:** flattened into `-c key=value` overrides.
   - **omp:** merged into launch `omp.yml` (e.g. `prewalk = false`, `modelProviderOrder`, etc.); `[harness.omp.providers]` also sets per-model-family provider order.
 - **Trust boundary:** `[[on]]` handlers run unattended outside harness sandboxes. Never copy untrusted commands into `[[on]]`.
-- **Prompt template overrides:** Place `<role>.md` in `<wave>/.wavedev/prompts/`, `<dir>/wavedev-prompts/`, or `~/.config/wavedev/prompts/` to override shipped role templates without touching `chats.<name>.prompt`.
+- **Prompt template overrides:** Run `wavedev prompts copy <role>` and edit `~/.config/wavedev/prompts/<role>.md`. Use `--dir <wave>/.wavedev/prompts/` or `--dir <dir>/wavedev-prompts/` for narrower overrides without changing `chats.<name>.prompt`.
 
 ## Recipes
 
@@ -119,7 +120,7 @@ impl = "omp-fast"
 [chats.claude-deep]
 harness = "claude"
 model = "opus:high"
-include = ["@/Users/you/.config/wavedev/rules/coding.md"]
+include = ["@/absolute/path/to/rules/coding.md"]
 
 [chats.claude-fast]
 harness = "claude"
@@ -142,7 +143,7 @@ root = true
 isolation = "wave"
 
 [commit]
-rules = "@/Users/you/src/myproject/docs/commit-rules.md"
+rules = "@/absolute/path/to/docs/commit-rules.md"
 ```
 
 ### 4. Notifications & External Sync (`[[on]]` Handlers)
@@ -153,7 +154,7 @@ run = "osascript -e 'display notification \"Guide {guide} done\" with title \"wa
 
 [[on]]
 event = "guide.*"
-run = "uv run --with notion-client /Users/you/.config/wavedev/hooks/notion_sync.py"
+run = "uv run --with notion-client /absolute/path/to/hooks/notion_sync.py"
 ```
 
 After writing or editing config, run `wavedev init` to refresh bundled skills, register configured harness hooks (e.g. Codex), and run `wavedev doctor`.

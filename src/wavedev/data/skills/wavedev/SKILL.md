@@ -1,0 +1,65 @@
+---
+name: wavedev
+description: Start or adopt a wavedev wave from an existing chat, switch or manage an active wave, inspect wave status, reopen chats, or customize wavedev prompts, config, and adapters. Use whenever the user asks to start a wave, turn the current chat into a wave, check wave status, or tweak wavedev defaults.
+---
+
+# wavedev
+
+## Context check
+
+If `WAVEDEV_CHAT` is set, wavedev already manages this chat. Use the attached
+wavedev tools directly, not shell CLI commands. Stay within this chat's role.
+
+## Start or adopt a wave from an unmanaged chat
+
+Work from the project repo. Decide where the wave belongs before creating it:
+
+1. Check `<repo-git-dir>/wavedev` for an active wave. Inspect it with `wavedev status`
+   and reuse it if it covers this work rather than creating a duplicate.
+2. Check `WAVEDEV_WAVES_DIR` and `waves_dir` (resolved from the current directory upward:
+   `~/.config/wavedev/config.toml` or any `wavedev.toml` above cwd).
+   With a configured folder, a bare name like `auth` resolves under it. Otherwise
+   a bare name uses the current directory; pick or confirm a path like `~/waves/auth`.
+3. Keep the wave outside the project's working tree unless the user explicitly
+   asks otherwise. Explicit paths bypass `waves_dir`.
+
+**Adopt this chat** to keep the current conversation as planner:
+
+Run `wavedev up <wave_dir> [--profile <name>]`. If the harness doesn't export
+its session ID and detection fails, look up the ID or ask the user for it.
+Retry with `--harness <h> --session <id>`. After success, tell the user:
+
+1. Exit this chat.
+2. Run `wavedev open planner` from the repo.
+
+**Start fresh** for a new planner conversation:
+
+Run `wavedev plan <wave_dir> [--profile <name>]` to launch the planner in the
+configured frontend. With `frontend = "none"`, `plan` uses the current terminal.
+If the planner isn't running interactively, tell the user to run `wavedev open planner` in a terminal.
+
+## Operate an active wave from an unmanaged chat or terminal
+
+| Command | Purpose |
+| --- | --- |
+| `wavedev status [--all]` | Inspect guide progress, reviews, and questions. |
+| `wavedev use <wave_dir>` | Switch the repo's active wave. An existing local wave wins over `waves_dir`. |
+| `wavedev manager` | Start a manager chat for routine operations. |
+| `wavedev reopen <target>` | Resume a closed chat through the frontend. |
+| `wavedev open <target>` | Run the chat in the current terminal. |
+| `wavedev events` | Read recent wave events. |
+| `wavedev changes` | Inspect recorded guide and index changes. |
+| `wavedev triggers` | List active triggers. |
+
+Shell triggers (`wavedev when <guides> <event> --sh "<cmd>"`) run unattended
+outside the harness sandbox. Only a human at the CLI may register them.
+
+## Customize stock defaults
+
+- **Prompts:** `wavedev prompts path` locates bundled templates. Run `wavedev prompts copy <name>`
+  (e.g. `planner`, `manager`, `plan`, `impl`, `review`) and edit `~/.config/wavedev/prompts/<name>.md`.
+  Add `--dir <wave>/.wavedev/prompts` for a wave-only copy. Delete the copy to
+  restore the next applicable template, or stock if no other override applies.
+- **Config and profiles:** Edit `~/.config/wavedev/config.toml`, a directory's `wavedev.toml`,
+  or `<wave>/.wavedev/config.toml`. Use **`wavedev-onboarding`** to redesign profiles, roles, or hooks.
+- **Custom frontends or harnesses:** Use **`wavedev-adapter`**.

@@ -1,6 +1,7 @@
 frontend = "tmux"
 session = "wave-{wave}"
 repo = ""
+waves_dir = ""
 add_dirs = []
 plan = true
 code_changes = true

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "wavedev"
-version = "1.0.1"
+version = "1.1.0"
 description = "File-based, daemonless orchestrator for parallel agent chats"
 readme = "README.md"
 license = "Apache-2.0"

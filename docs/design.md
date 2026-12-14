@@ -48,7 +48,7 @@ src/wavedev/
     defaults.toml
     prompts/{planner,manager,plan,impl,review,ask,findings,guide-update,answer}.md
     omp/wavedev.ts             # omp extension: hooks + native tools
-    skills/                    # wavedev-onboarding and wavedev-adapter
+    skills/                    # wavedev, wavedev-onboarding, and wavedev-adapter
 ```
 
 Adapters live in `harness/` or `frontend/` under each adapter directory. wavedev looks for `<name>.py` in `adapters_path` (last entry first, relative to the wave), then in `~/.config/wavedev/adapters/`, then in the built-ins. The first match wins. Only use adapter directories you trust: wavedev executes their Python code.
@@ -239,6 +239,8 @@ The [shipped defaults](../src/wavedev/data/defaults.toml) are:
 frontend = "tmux"               # tmux | tern | none
 session = "wave-{wave}"         # tmux/tern session name; {wave} is the wave directory name at creation
 repo = ""                       # project repo path; "" = cwd when the wave is created
+waves_dir = ""                  # base for bare names in plan, up and use; "" = cwd
+                                # explicit paths stay literal; use prefers an existing local wave
 add_dirs = []
 plan = true                     # false: `start` enters `impl` directly, skipping the plan phase
 code_changes = true             # false: operational/non-code guide; done allows 0 commits / empty patch (report still required)
@@ -280,6 +282,8 @@ config = {}                     # harness-native config deep-merged at launch (e
 harness = "claude"
 model = "haiku"
 ```
+
+Set `waves_dir` in `~/.config/wavedev/config.toml`, a `wavedev.toml` walking up from the current directory, or `WAVEDEV_WAVES_DIR` (relative values resolve against the current directory). Because no wave exists yet when resolving a bare name, `waves_dir` is looked up from the current directory rather than the wave directory. With `waves_dir = "~/waves"`, `wavedev plan auth` creates `~/waves/auth`, while `wavedev plan ./auth` still creates a wave in the current directory.
 
 Optional settings, not enabled by default:
 
@@ -494,7 +498,8 @@ Notes:
 ### Setup and maintenance commands
 
 - `wavedev init` runs `setup()` for configured harnesses that provide it, installs or refreshes the bundled skills, then runs `doctor` and returns its exit status. It is safe to repeat after upgrades. Without a wave or config file it skips harness setup.
-- `wavedev skills path` prints the bundled skills directory. `wavedev skills install` replaces the bundled skills in `~/.agents/skills` and, if their parent directories exist, `~/.claude/skills` and `~/.codex/skills`. `--dir <path>` selects a single destination instead.
+- `wavedev skills path` prints the bundled skills directory. `wavedev skills install` replaces `wavedev`, `wavedev-onboarding` and `wavedev-adapter` in `~/.agents/skills` and, if their parent directories exist, `~/.claude/skills` and `~/.codex/skills`. `--dir <path>` selects a single destination instead.
+- `wavedev prompts path` prints the bundled prompts directory. `wavedev prompts copy [NAME ...] [--dir DIR] [--force]` copies named templates (with or without `.md`), or all if none are named, and prints each written path. Before writing anything it rejects unknown names, destinations overlapping the bundled directory and, unless `--force` is given, existing target files.
 - `wavedev setup <harness>` runs the adapter's setup directly. `setup`, `init` and `doctor` load only built-ins and user adapters, never project adapters from `adapters_path`. `doctor` reports project-only adapters as `SKIP`.
 - `wavedev doctor` checks Git and flags stale or incomplete copies of the bundled skills in default destinations. It prints a `FAIL` line per problem, a summary and a next step. Any failure gives exit status 1.
   - **First run:** without a wave, user config, directory config or wave config, it lists which of `git`, `tmux`, `tern`, `claude`, `codex` and `omp` are on `PATH`. It requires at least one of `claude`, `codex` or `omp`, not the default Claude and tmux combination. It suggests `wavedev init` if the onboarding skill is missing, otherwise the onboarding skill itself.
@@ -535,7 +540,7 @@ Notes:
 |---|---|
 | New wave + planner | `wavedev plan <wave_dir> [--repo R] [--profile P] [--session S]` creates the directory if needed, initializes `.wavedev/` and the baseline snapshot, starts the planner and sets the active-wave pointer in a Git repo. `--profile` and `--session` are saved in the new wave's config. With `none`, the planner runs in this terminal. |
 | Switch active wave | `wavedev use <wave_dir>`: updates `<repo-git-dir>/wavedev` so subsequent CLI commands from the repo target that wave without `--wave`. |
-| Adopt the current chat | Run `wavedev up <wave_dir> [--repo R] [--harness H] [--session S]` inside the chat. wavedev detects the harness session or uses the supplied ID, registers the planner and sets the active-wave pointer in a Git repo. Exit the chat and run `wavedev open planner` to resume it with wavedev tools. If the planner profile uses a different harness, wavedev uses the first chat profile for the adopted harness and fails if there is none. |
+| Adopt the current chat | Run `wavedev up <wave_dir> [--repo R] [--profile P] [--harness H] [--session S]` inside the chat. `--profile` selects the wave profile for the planner and saves it in the new wave's config. wavedev detects the harness session or uses the ID from `--session`, registers the planner and sets the active-wave pointer in a Git repo. Exit the chat and run `wavedev open planner` to resume it with wavedev tools. If the planner profile uses a different harness, wavedev uses the first chat profile for the adopted harness and fails if there is none. |
 | Manager | `wavedev manager`: a fresh chat seeded with the manager prompt, index and status. |
 | Workers | `start 01 03` → a `plan` chat per guide (or `impl` when the profile sets `plan = false`). The user talks to it directly. |
 | Worker question → planner | User: "help with 03" → the planner calls `question("03")`, explains, drafts. User approves → planner calls `send("03-a", answer)`. A decision becomes `record_change(amend, …, question=…)`. |
@@ -548,5 +553,7 @@ Notes:
 wavedev ships neutral role templates for `planner`, `manager`, `plan`, `impl`, `review` and `ask`, plus message templates for `findings`, `guide-update` and `answer`. Each role template covers both tool/file rules and wavedev's core workflow (sizing and writing guides, planning before editing, verifying before `done`, reviewing against snapshots, and acting only on direction); personal skills and style rules stay in user profiles. The tools check report and findings structure; drift detection tracks unrecorded guide and index edits.
 
 Template lookup starts in `.wavedev/prompts/`, then checks `wavedev-prompts/` from the wave directory upward, `~/.config/wavedev/prompts/` and finally the bundled templates. The directory walk uses the same boundaries as config lookup (§5).
+
+Use `wavedev prompts path` to locate the originals and `wavedev prompts copy [NAME ...]` to edit copies in `~/.config/wavedev/prompts/`. For a narrower override, pass `--dir` with a wave or directory prompt folder. Delete the copy to resume normal lookup.
 
 A chat profile can replace its role template with `prompt` (except for `ask`) or append instructions with `include`. When `commit.instruct` is true, `commit.rules` is appended to plan and implementation prompts. These settings accept text or `@path` references. Relative paths start at the wave directory.

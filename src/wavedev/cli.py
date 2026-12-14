@@ -22,6 +22,21 @@ from .core import (
 )
 
 
+def _resolve_wave_dir(raw: str, cwd: Path, *, prefer_local: bool = False) -> Path:
+    if raw in ("", ".", "..") or raw.startswith("~") or os.path.isabs(raw) or "/" in raw or "\\" in raw:
+        return (cwd / Path(raw).expanduser()).resolve()
+    if prefer_local:
+        local = (cwd / raw).resolve()
+        if (store.wavedev_dir(local) / "wave.json").is_file():
+            return local
+    waves_dir = config.resolve(cwd).get("waves_dir", "")
+    if not isinstance(waves_dir, str):
+        raise WavedevError(f"waves_dir must be a string, got {waves_dir!r}")
+    if waves_dir:
+        return (cwd / Path(waves_dir).expanduser() / raw).resolve()
+    return (cwd / raw).resolve()
+
+
 def _prepare_wave(path, repo, profile=None, session=None):
     directory = store.wavedev_dir(path)
     settings = {k: v for k, v in (("profile", profile), ("session", session)) if v is not None}
@@ -188,6 +203,35 @@ def _skills(action: str, directory: Path | None) -> int:
     return 0
 
 
+def _prompts(args) -> int:
+    source_ref = files("wavedev") / "data" / "prompts"
+    if args.action == "path":
+        print(source_ref)
+        return 0
+    with as_file(source_ref) as source:
+        source = source.resolve()
+        available = {p.stem: p for p in sorted(source.glob("*.md")) if p.is_file()}
+        names = dict.fromkeys(name.removesuffix(".md") for name in args.names) or available
+        for name in names:
+            if name not in available:
+                raise WavedevError(f"unknown prompt template: {name} (available: {', '.join(sorted(available))})")
+        target = (args.dir.expanduser() if args.dir is not None else Path.home() / ".config/wavedev/prompts").resolve()
+        if target.is_relative_to(source) or source.is_relative_to(target):
+            raise WavedevError("prompts destination overlaps bundled prompts")
+        destinations = {target / f"{name}.md": available[name] for name in names}
+        if symlinks := [str(dest) for dest in destinations if dest.is_symlink()]:
+            raise WavedevError(f"refusing to overwrite symlinked prompt files: {', '.join(symlinks)}")
+        if not args.force:
+            existing = [str(dest) for dest in destinations if dest.exists()]
+            if existing:
+                raise WavedevError(f"prompt files already exist: {', '.join(existing)} (use --force to overwrite)")
+        target.mkdir(parents=True, exist_ok=True)
+        for dest, template in destinations.items():
+            store.replace_file(dest, template.read_bytes())
+            print(dest)
+    return 0
+
+
 def _tool(args):
     try:
         if not (caller := os.environ.get("WAVEDEV_CHAT")) or not os.environ.get("WAVEDEV_WAVE"):
@@ -221,23 +265,29 @@ def main(argv=None) -> int:
     events = command("events", "read recent events")
     events.add_argument("--since", type=int, default=argparse.SUPPRESS)
     events.add_argument("--limit", type=int, default=argparse.SUPPRESS)
-    command("use", "set this repository's active wave").add_argument("wave_dir", type=Path)
+    command("use", "set this repository's active wave").add_argument("wave_dir")
     plan = command("plan", "start the wave's planner")
     up = command("up", "adopt the current harness session as planner")
     for sub in (plan, up):
-        sub.add_argument("wave_dir", type=Path)
+        sub.add_argument("wave_dir")
+        sub.add_argument("--profile")
         sub.add_argument("--repo", type=Path)
         sub.add_argument("--session")
     up.add_argument("--harness")
-    plan.add_argument("--profile")
     command("open", "run a chat in this terminal").add_argument("target")
     command("init", "install/refresh skills, set up configured harnesses, and run doctor (safe to re-run)")
     command("doctor", "check prerequisites for this wave's config")
     command("setup", "configure a harness for wavedev").add_argument("harness")
-    skills = command("skills", "install or locate bundled onboarding and adapter skills").add_subparsers(dest="action", required=True)
+    skills = command("skills", "install or locate bundled wavedev skills").add_subparsers(dest="action", required=True)
     skills_install = skills.add_parser("install", parents=[common], help="install bundled skills for your agent harnesses")
     skills_install.add_argument("--dir", type=Path)
     skills.add_parser("path", parents=[common], help="print path to bundled skills directory")
+    prompts = command("prompts", "inspect or copy bundled prompt templates").add_subparsers(dest="action", required=True)
+    prompts.add_parser("path", parents=[common], help="print path to bundled prompts directory")
+    copy = prompts.add_parser("copy", parents=[common], help="copy selected templates or all if none are named")
+    copy.add_argument("names", nargs="*")
+    copy.add_argument("--dir", type=Path)
+    copy.add_argument("--force", action="store_true")
     tool = command("tool", "list or call chat tools")
     tool.add_argument("name", nargs="?")
     mode = tool.add_mutually_exclusive_group(required=True)
@@ -309,8 +359,9 @@ def main(argv=None) -> int:
             except (OSError, ValueError):
                 pass  # A broken stdin must not fail the harness.
         elif args.command == "use":
-            wave.write_pointer(cwd, args.wave_dir)
-            print(args.wave_dir.resolve())
+            path = _resolve_wave_dir(args.wave_dir, cwd, prefer_local=True)
+            wave.write_pointer(cwd, path)
+            print(path)
         elif args.command == "tool":
             return _tool(args)
         elif args.command == "doctor":
@@ -325,11 +376,14 @@ def main(argv=None) -> int:
             print(adapter.setup())
         elif args.command == "skills":
             return _skills(args.action, getattr(args, "dir", None))
+        elif args.command == "prompts":
+            return _prompts(args)
         elif args.command in ("plan", "up"):
-            path = args.wave_dir.resolve()
+            path = _resolve_wave_dir(args.wave_dir, cwd)
             if args.command == "up":
-                session = chats.detect_session(path, config.resolve(path), args.harness, args.session, os.environ)
-                _prepare_wave(path, args.repo)
+                cfg = config.resolve(path, flags={"profile": args.profile} if args.profile is not None else None)
+                session = chats.detect_session(path, cfg, args.harness, args.session, os.environ)
+                _prepare_wave(path, args.repo, args.profile)
                 record = chats.adopt(path, session)
             else:
                 _prepare_wave(path, args.repo, args.profile, args.session)

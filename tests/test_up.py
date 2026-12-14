@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 from wavedev import cli
@@ -25,6 +26,24 @@ def test_adopt_detects_session_and_resumes(wave, monkeypatch, capsys):
     assert "resume planner --prompt" in script and "adoption instructions" in script
     assert cli.main(["up", str(fresh), "--session", "different"]) == 1
     assert chats.read(fresh, "planner")["session"] == "existing"
+
+
+def test_up_uses_waves_dir_and_selected_planner_profile(wave, monkeypatch, capsys):
+    repo = wave.parent / "repo"
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("WAVEDEV_WAVES_DIR", "waves")
+    (repo / "wavedev.toml").write_text(
+        (wave / ".wavedev/config.toml").read_text()
+        + '[profiles.default.roles]\nplanner = "missing"\n[profiles.light.roles]\nplanner = "cheap"\n'
+    )
+    args = ["up", "auth", "--profile", "light", "--harness", "fake", "--session", "existing"]
+    assert cli.main(args) == 0
+    fresh = repo / "waves/auth"
+    assert tomllib.loads((fresh / ".wavedev/config.toml").read_text()) == {"profile": "light"}
+    record = chats.read(fresh, "planner")
+    assert (record["session"], record["profile"]) == ("existing", "cheap")
+    assert cli.main(args) == 1
+    assert "--profile" in capsys.readouterr().err
 
 
 def test_adopt_requires_session_or_explicit_flags(wave, monkeypatch):

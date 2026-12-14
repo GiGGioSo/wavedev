@@ -70,6 +70,36 @@ def test_plan_creates_wave_pointer_and_planner(wave, fake_frontend, monkeypatch)
     assert store.read_json(fresh / ".wavedev/wave.json")["manager"] == "manager"
 
 
+def test_plan_and_use_waves_dir(wave, monkeypatch, capsys):
+    repo = wave.parent / "repo"
+    monkeypatch.chdir(repo)
+    user = Path.home() / ".config/wavedev/config.toml"
+    user.parent.mkdir(parents=True)
+    user.write_text('waves_dir = "~/waves"\n' + (wave / ".wavedev/config.toml").read_text())
+    shared = Path.home() / "waves/auth"
+    for raw, expected in (("auth", shared), ("sub/auth", repo / "sub/auth")):
+        assert cli.main(["plan", raw]) == 0
+        assert (expected / ".wavedev/wave.json").is_file()
+    capsys.readouterr()
+    assert cli.main(["use", "auth"]) == 0
+    assert capsys.readouterr().out.strip() == str(shared)
+    assert (repo / ".git/wavedev").read_text().strip() == str(shared)
+    assert cli.main(["plan", "./auth"]) == 0
+    assert cli.main(["use", "auth"]) == 0
+    assert (repo / ".git/wavedev").read_text().strip() == str(repo / "auth")
+    monkeypatch.setenv("WAVEDEV_WAVES_DIR", "2024")
+    assert cli.main(["plan", "bad"]) == 1
+    assert "waves_dir" in capsys.readouterr().err and not (repo / "bad").exists()
+
+
+def test_plan_without_waves_dir_uses_cwd(wave, monkeypatch):
+    repo = wave.parent / "repo"
+    monkeypatch.chdir(repo)
+    (repo / "wavedev.toml").write_text((wave / ".wavedev/config.toml").read_text())
+    assert cli.main(["plan", "auth"]) == 0
+    assert (repo / "auth/.wavedev/wave.json").is_file()
+
+
 def test_plan_existing_wave_cannot_override_config(wave):
     config = wave / ".wavedev/config.toml"
     original = config.read_text()
@@ -302,6 +332,48 @@ def test_record_change_attributes_merge_to_manager(wave, monkeypatch, capsys):
     assert guides.lookup(wave, "2").status == "dropped"
 
 
+def test_prompts_path_and_copy(tmp_path, capsys):
+    assert cli.main(["prompts", "path"]) == 0
+    source = Path(capsys.readouterr().out.strip())
+    target = Path.home() / ".config/wavedev/prompts"
+    assert cli.main(["prompts", "copy", "planner.md"]) == 0
+    assert capsys.readouterr().out.splitlines() == [str(target / "planner.md")]
+    assert (target / "planner.md").read_bytes() == (source / "planner.md").read_bytes()
+
+    custom = tmp_path / "custom"
+    assert cli.main(["prompts", "copy", "--dir", str(custom)]) == 0
+    assert {p.name: p.read_bytes() for p in custom.iterdir()} == {p.name: p.read_bytes() for p in source.glob("*.md")}
+
+
+def test_prompts_copy_preflights_all_names_and_destinations(tmp_path, capsys):
+    target = tmp_path / "custom"
+    copy = ["prompts", "copy", "--dir", str(target)]
+    assert cli.main([*copy, "plan", "unknown"]) == 1
+    assert "unknown" in capsys.readouterr().err and not target.exists()
+    target.mkdir()
+    plan = target / "plan.md"
+    plan.write_text("custom")
+    args = [*copy, "review", "plan.md", "review.md"]
+    assert cli.main(args) == 1
+    error = capsys.readouterr().err
+    assert "plan.md" in error and "--force" in error
+    assert not (target / "review.md").exists() and plan.read_text() == "custom"
+    assert cli.main([*args, "--force"]) == 0
+    assert capsys.readouterr().out.splitlines() == [str(target / "review.md"), str(plan)]
+    assert plan.read_bytes() == (Path(cli.__file__).parent / "data/prompts/plan.md").read_bytes()
+    plan.write_text("keep")
+    (target / "impl.md").symlink_to(tmp_path / "missing.md")
+    assert cli.main([*copy, "plan", "impl", "--force"]) == 1
+    assert "symlink" in capsys.readouterr().err and plan.read_text() == "keep"
+
+
+def test_prompts_copy_rejects_bundled_directory(capsys):
+    assert cli.main(["prompts", "path"]) == 0
+    source = capsys.readouterr().out.strip()
+    assert cli.main(["prompts", "copy", "--dir", source]) == 1
+    assert "overlap" in capsys.readouterr().err
+
+
 def test_skills_install_refuses_overlapping_paths(tmp_path):
     # Exercise a disposable package copy so a regression cannot erase the real skills.
     package = tmp_path / "wavedev"
@@ -318,7 +390,7 @@ def test_skills_install_refuses_overlapping_paths(tmp_path):
 def test_skills_path_and_install(tmp_path, capsys):
     assert cli.main(["skills", "path"]) == 0
     bundled = Path(capsys.readouterr().out.strip())
-    for name in ("wavedev-onboarding", "wavedev-adapter"):
+    for name in ("wavedev", "wavedev-onboarding", "wavedev-adapter"):
         meta, _ = wave_mod.parse_front_matter((bundled / name / "SKILL.md").read_text(encoding="utf-8"))
         assert meta["name"] == name and meta.get("description")
 
@@ -341,6 +413,7 @@ def test_skills_path_and_install(tmp_path, capsys):
     (home / ".claude").mkdir(parents=True)
     assert cli.main(["skills", "install"]) == 0
     lines = capsys.readouterr().out.splitlines()
+    assert (home / ".agents/skills/wavedev/SKILL.md").is_file()
     assert str(home / ".agents/skills/wavedev-onboarding") in lines
     assert str(home / ".claude/skills/wavedev-adapter") in lines
     assert not (home / ".codex").exists()

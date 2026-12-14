@@ -36,10 +36,11 @@ In one compact message:
 
 **Round 1 — essentials:**
 1. **Main friction** wavedev should fix (context switching, aligning parallel tasks, review loops, commits) — shapes everything else.
-2. **Config scope:** global `~/.config/wavedev/config.toml` (recommended), a waves-dir `wavedev.toml` with `root = true`, or per-wave `.wavedev/config.toml`. Config resolves from the wave dir upward, never from the repo or cwd.
+2. **Config scope:** global `~/.config/wavedev/config.toml` (recommended), a waves-dir `wavedev.toml` with `root = true`, or per-wave `.wavedev/config.toml`. Wave settings resolve from the wave dir upward (only `waves_dir`, used before a wave path exists, resolves from cwd upward).
 3. **Frontend + harnesses:** confirm from the audit. If they prefer a non-built-in terminal or agent CLI, offer a `wavedev-adapter` build rather than `frontend = "none"`.
 
 **Round 2 — upgrades, only those the audit supports** (propose concretely, one line each):
+- **Wave location:** suggest `waves_dir = "~/waves"` in the user config so `wavedev plan auth` and `wavedev up auth` use `~/waves/auth` outside the repo.
 - **Role models:** e.g. strong model for planner/plan/review, fast one for impl, cheap one for manager.
 - **Profiles:** 2–3 named profiles (e.g. `default`, `fast` with `plan = false`, `deep` with `isolation = "guide"`).
 - **Rules:** wire existing personal rules into `include` / `commit.rules`.
@@ -53,6 +54,7 @@ Read `references/config.md` before drafting so keys, paths, and merge rules are 
 2. Get explicit OK before writing; call out any `[[on]]` command or custom hook (they run outside harness sandboxes).
 3. Write it, run `wavedev init`, and fix `doctor` failures until clean. If Codex is configured, tell the user to trust the hooks in Codex `/hooks`.
 4. Finish with the exact first-wave commands for their repo: `cd <repo> && wavedev plan <wave_dir>` (or `wavedev up <wave_dir>`, then exit and `wavedev open planner`), then `start`, `status`, `impl`.
+   They can also ask any agent chat to start a wave or adopt the current conversation via the bundled **`wavedev`** skill. To tweak a stock prompt, run `wavedev prompts copy <role>` and edit the copy.
 
 ## 5. Custom adapters
 

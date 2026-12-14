@@ -16,7 +16,7 @@ Run parallel agent chats on one project, coordinated through plain files.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.0.1/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.1.0/install.sh | sh
 ```
 
 The [script](install.sh) installs with `uv`, else `pipx`, else a Python venv, then runs `wavedev init`. It never uses `sudo` or edits your shell profile.
@@ -30,7 +30,7 @@ Preview the script first:
 
 ```sh
 cd "$(mktemp -d)"
-curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.0.1/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.1.0/install.sh -o install.sh
 less install.sh
 sh install.sh --dry-run   # prints every command, runs nothing
 sh install.sh
@@ -39,8 +39,8 @@ sh install.sh
 With `uv` or `pipx` directly (Python ≥ 3.11):
 
 ```sh
-uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.0.1 && wavedev init
-pipx install git+https://github.com/GiGGioSo/wavedev.git@v1.0.1 && wavedev init
+uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.1.0 && wavedev init
+pipx install git+https://github.com/GiGGioSo/wavedev.git@v1.1.0 && wavedev init
 ```
 
 From a checkout: `uv tool install . && wavedev init`.
@@ -48,7 +48,7 @@ From a checkout: `uv tool install . && wavedev init`.
 Or let your agent do it. Paste into Claude Code, Codex, or omp:
 
 ```text
-Install wavedev with `uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.0.1`, run `wavedev init`, then use the wavedev-onboarding skill to set me up.
+Install wavedev with `uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.1.0`, run `wavedev init`, then use the wavedev-onboarding skill to set me up.
 ```
 
 </details>
@@ -60,6 +60,10 @@ Install wavedev with `uv tool install git+https://github.com/GiGGioSo/wavedev.gi
 **1. Configure.** Ask your agent to use the **`wavedev-onboarding`** skill. It looks at your tools and repo, proposes a config, and writes it once you approve. Using Codex? Trust wavedev's hooks once in Codex `/hooks`.
 
 **2. Run a wave.**
+
+In any agent chat, ask “Start a wave for auth” or “Use this chat as the planner for a new wave.” The **`wavedev`** skill installed by `wavedev init` handles the CLI flags.
+
+Or run the commands yourself:
 
 ```sh
 cd ~/src/myproject
@@ -83,6 +87,7 @@ Most setups need one file, `~/.config/wavedev/config.toml`. Two ideas cover most
 
 ```toml
 frontend = "tmux"                     # tmux | tern | none
+waves_dir = "~/waves"                 # wavedev plan auth creates ~/waves/auth
 isolation = "guide"                   # none | wave | guide (one git worktree per guide)
 
 [commit]
@@ -121,6 +126,8 @@ run = "ntfy publish wave '{guide} done'"
 
 `@` paths are absolute or relative to the wave folder.
 
+`wavedev prompts copy <role>` copies a stock template to `~/.config/wavedev/prompts/` for editing. Delete the copy to fall back to the next override or stock.
+
 Settings can also change per wave or per guide:
 
 | Where | Example |
@@ -131,7 +138,7 @@ Settings can also change per wave or per guide:
 | `wavedev set <guide> <key> <value>` | `wavedev set 03 profile quick` |
 | environment | `WAVEDEV_FRONTEND=none wavedev start 01` |
 
-Config is found from the wave folder upward, never from your repo or current directory. Full reference, defaults and merge order: [design §5](docs/design.md#5-config).
+Wave settings are resolved from the wave folder upward. Full reference, defaults and merge order: [design §5](docs/design.md#5-config).
 
 ## More
 

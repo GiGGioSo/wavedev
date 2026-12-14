@@ -22,7 +22,7 @@ main() {
     fi
 
     repo="${WAVEDEV_REPO:-https://github.com/GiGGioSo/wavedev.git}"
-    ref="${WAVEDEV_REF:-v1.0.1}"
+    ref="${WAVEDEV_REF:-v1.1.0}"
     spec="${WAVEDEV_SRC:-git+$repo@$ref}"
     local_bin="$HOME/.local/bin"
 
