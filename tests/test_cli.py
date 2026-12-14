@@ -388,3 +388,66 @@ def test_user_adapter_setup_and_custom_doctor(tmp_path, monkeypatch, capsys):
     assert "ok" in capsys.readouterr().out
 
 
+def _bin(tmp_path, *names):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    for name in names:
+        (bin_dir / name).write_text("#!/bin/sh\n")
+        (bin_dir / name).chmod(0o755)
+    return bin_dir
+
+
+def _run(capsys, *argv):
+    code = cli.main(list(argv))
+    lines = capsys.readouterr().out.splitlines()
+    return code, [line for line in lines if line.startswith("FAIL")]
+
+
+def test_doctor_first_run_detects_tools_and_points_to_onboarding(tmp_path, monkeypatch, capsys):
+    project = Path.home() / "project"
+    project.mkdir()
+    (Path.home() / "wavedev.toml").write_text('frontend = "none"\n')  # Never loaded: config walks stop below HOME.
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("PATH", str(_bin(tmp_path, "git", "codex")))
+    assert cli.main(["doctor"]) == 0  # Missing default tmux/claude is not a broken install before onboarding.
+    out = capsys.readouterr().out
+    assert "found on PATH: git, codex" in out and "FAIL" not in out
+    assert "wavedev init" in out.splitlines()[-1]  # Onboarding skill not installed yet.
+    assert cli.main(["init"]) == 0
+    assert "wavedev-onboarding" in (last := capsys.readouterr().out.splitlines()[-1]) and "codex" in last
+
+    (tmp_path / "bin/codex").unlink()
+    code, failures = _run(capsys, "doctor")
+    assert code == 1 and len(failures) == 1 and "harness" in failures[0]
+
+    config = Path.home() / ".config/wavedev/config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text("")  # Configured: defaults (tmux + claude) are now checked for real.
+    code, failures = _run(capsys, "doctor")
+    assert code == 1 and any("tmux" in line for line in failures) and any("claude" in line for line in failures)
+
+
+def test_init_is_idempotent_and_refreshes_stale_skills(tmp_path, monkeypatch, capsys):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "wavedev.toml").write_text(
+        'root = true\nfrontend = "none"\n[chats.default]\nharness = "codex"\n[chats.cheap]\nharness = "codex"\n')
+    codex_home = tmp_path / "codex"
+    monkeypatch.setenv("PATH", str(_bin(tmp_path, "git", "codex")))
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+    monkeypatch.chdir(project)
+    skills = Path.home() / ".agents/skills"
+    snapshot = lambda: {p: p.read_bytes() for root in (skills, codex_home) for p in root.rglob("*") if p.is_file()}
+
+    failures = _run(capsys, "init")[1]
+    assert (skills / "wavedev-onboarding/SKILL.md").is_file() and (codex_home / "hooks.json").is_file()
+    assert len(failures) == 1 and "/hooks" in failures[0]  # Setup ran; only the manual Codex trust step remains.
+    first = snapshot()
+    assert _run(capsys, "init")[1] == failures and snapshot() == first
+
+    (skills / "wavedev-adapter/SKILL.md").write_text("old")
+    failures = _run(capsys, "doctor")[1]
+    assert any("stale" in line and str(skills) in line and "wavedev init" in line for line in failures)
+    _run(capsys, "init")
+    assert snapshot() == first
+

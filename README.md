@@ -6,23 +6,36 @@ Design: [DECISIONS.md](DECISIONS.md) (what/why) and [DESIGN.md](DESIGN.md) (how)
 
 ## Install
 
-Requires Python ≥ 3.11 and `git`. From a checkout:
+Requires `git`; wavedev itself needs Python ≥ 3.11 (`uv` fetches one for you). Pick one path, all end with `wavedev init` — it installs the `wavedev-onboarding` and `wavedev-adapter` skills, sets up configured harnesses, runs `wavedev doctor`, and prints your next step. Re-run it after every upgrade.
+
+**1. Recommended: `uv` or `pipx`**
 
 ```sh
-uv tool install .      # or: pipx install .
-wavedev skills install # install wavedev-onboarding and wavedev-adapter skills
-wavedev doctor         # checks git, the frontend, harness binaries, Codex hook trust
+uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.0.0 && wavedev init
+# or: pipx install git+https://github.com/GiGGioSo/wavedev.git@v1.0.0 && wavedev init
+# try without installing: uvx --from git+https://github.com/GiGGioSo/wavedev.git@v1.0.0 wavedev --help
 ```
 
-Then ask your agent (Claude Code, Codex, or omp) to help set up wavedev — the `wavedev-onboarding` skill explains how it works, generates your config, and points to `wavedev-adapter` if you want a custom frontend or harness adapter. Run it from any directory: a wave finds its config from the wave dir upward (`~/.config/wavedev/config.toml`, `wavedev.toml` files above the wave, `<wave>/.wavedev/config.toml`), not from the project repo or your shell's `cwd`. Most people want the global file.
-
-For Codex, register the hooks once, then trust them in Codex `/hooks`:
+**2. One-liner, no `uv` needed:** [`install.sh`](install.sh) uses `uv`, else `pipx`, else a `python3 -m venv` in `~/.local/share/wavedev`. It never uses `sudo` or edits your shell profile; it pins `v1.0.0` (override with `WAVEDEV_REF`, or `WAVEDEV_SRC=<checkout>`).
 
 ```sh
-wavedev setup codex
+curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.0.0/install.sh | sh
+# or inspect first:
+f="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/GiGGioSo/wavedev/v1.0.0/install.sh -o "$f" &&
+  less "$f" && sh "$f" --dry-run && sh "$f"
 ```
 
-Re-run `wavedev setup codex` after reinstalling wavedev into a different environment; the hooks call the interpreter wavedev was installed with.
+**3. Agent-assisted:** paste into Claude Code, Codex, or omp:
+
+```text
+Install wavedev with `uv tool install git+https://github.com/GiGGioSo/wavedev.git@v1.0.0` (or pipx), run `wavedev init`, then use the wavedev-onboarding skill to set me up.
+```
+
+From a checkout: `uv tool install . && wavedev init`.
+
+Then ask your agent to help set up wavedev — the `wavedev-onboarding` skill explains how it works, generates your config, and points to `wavedev-adapter` if you want a custom frontend or harness adapter. Run it from any directory: a wave finds its config from the wave dir upward (`~/.config/wavedev/config.toml`, `wavedev.toml` files above the wave, `<wave>/.wavedev/config.toml`), not from the project repo or your shell's `cwd`. Most people want the global file.
+
+For Codex, `wavedev init` registers the hooks once Codex is in your config (or run `wavedev setup codex`); then trust them in Codex `/hooks`. After reinstalling wavedev into a different environment, re-run `wavedev setup codex` (or `wavedev init` from a directory your Codex config applies to); the hooks call the interpreter wavedev was installed with.
 
 ## Quickstart
 

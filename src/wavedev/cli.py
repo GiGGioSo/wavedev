@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 from importlib.resources import as_file, files
+from itertools import takewhile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -50,45 +51,109 @@ def _open(path, cid):
     os.execv(argv[0], argv)
 
 
-def _doctor(cwd, wave_arg):
+def _locate(cwd, wave_arg):
+    """Return the directory whose config applies and whether any user/wave config exists yet."""
     try:
         path = wave.find_wave(cwd, wave_arg)
     except WavedevError:
         if wave_arg:
             raise
-        path = cwd  # Outside a wave, check the directory/user config layers.
-    cfg = config.resolve(path)
+        path = cwd.resolve()  # Outside a wave, check the directory/user config layers.
+    else:
+        return path, True
+    home = Path.home().resolve()
+    directories = takewhile(lambda directory: directory != home, (path, *path.parents))  # Same walk as config.resolve.
+    layers = [home / ".config/wavedev/config.toml", store.wavedev_dir(path) / "config.toml",
+              *(directory / "wavedev.toml" for directory in directories)]
+    return path, any(layer.is_file() for layer in layers)
+
+
+def _harnesses(cfg):
+    return {cfg["chats"][name]["harness"] for name in cfg["roles"].values() if name in cfg["chats"]}
+
+
+def _doctor(cwd, wave_arg):
+    path, configured = _locate(cwd, wave_arg)
     problems = [] if shutil.which("git") else ["git not found on PATH: install git"]
+    problems += [f"stale wavedev skills in {target}: run wavedev init" for target in _stale_skills()]
+    if not configured:
+        found = [name for name in ("git", "tmux", "tern", "claude", "codex", "omp") if shutil.which(name)]
+        agents = [name for name in ("claude", "codex", "omp") if name in found]
+        if not agents:
+            problems.append("no agent harness on PATH: install claude, codex, or omp")
+        print(f"first run: no wavedev config yet; found on PATH: {', '.join(found) or 'nothing'}")
+        summary = "checked git, skills, agent harnesses"
+        agent = "/".join(agents) or "claude, codex, or omp"
+        next_step = f"ask your agent ({agent}) to run the wavedev-onboarding skill to create your config"
+        if not any((target / "wavedev-onboarding/SKILL.md").is_file() for target in _skill_targets()):
+            next_step = "run wavedev init to install the wavedev-onboarding skill"
+    else:
+        cfg = config.resolve(path)
 
-    def check(kind, name, remedy):
-        try:
-            adapter = chats.load_adapter(kind, name, {}, path)
-        except WavedevError as exc:
-            if any((path / root / kind / f"{name}.py").is_file() for root in cfg.get("adapters_path", [])):
-                print(f"SKIP {kind} {name}: doctor does not execute project adapters")
-            else:
-                problems.append(str(exc))
-            return
-        if hasattr(adapter, "doctor"):
-            problems.extend(adapter.doctor())
-        elif not shutil.which(adapter.NAME):
-            problems.append(f"{kind} {adapter.NAME} not found on PATH: {remedy}")
+        def check(kind, name, remedy):
+            try:
+                adapter = chats.load_adapter(kind, name, {}, path)
+            except WavedevError as exc:
+                if any((path / root / kind / f"{name}.py").is_file() for root in cfg.get("adapters_path", [])):
+                    print(f"SKIP {kind} {name}: doctor does not execute project adapters")
+                else:
+                    problems.append(str(exc))
+                return
+            if hasattr(adapter, "doctor"):
+                problems.extend(adapter.doctor())
+            elif not shutil.which(adapter.NAME):
+                problems.append(f"{kind} {adapter.NAME} not found on PATH: {remedy}")
 
-    if cfg["frontend"] != "none":
-        check("frontend", cfg["frontend"], 'install it or set frontend = "none"')
-    harnesses = set()
-    for role, name in cfg["roles"].items():
-        if name not in cfg["chats"]:
-            problems.append(f"role {role} uses undefined chat {name!r}: add [chats.{name}]")
-        else:
-            harnesses.add(cfg["chats"][name]["harness"])
-    for name in sorted(harnesses):
-        check("harness", name, "install it or pick another harness")
+        if cfg["frontend"] != "none":
+            check("frontend", cfg["frontend"], 'install it or set frontend = "none"')
+        for role, name in cfg["roles"].items():
+            if name not in cfg["chats"]:
+                problems.append(f"role {role} uses undefined chat {name!r}: add [chats.{name}]")
+        harnesses = sorted(_harnesses(cfg))
+        for name in harnesses:
+            check("harness", name, "install it or pick another harness")
+        summary = f"checked git, skills, frontend {cfg['frontend']}, harnesses {', '.join(harnesses)}"
+        next_step = "fix the FAIL lines above, then run wavedev doctor" if problems else \
+            "cd <repo> && wavedev plan <wave_dir>"
     for problem in problems:
         print(f"FAIL {problem}")
-    print(f"checked git, frontend {cfg['frontend']}, harnesses {', '.join(sorted(harnesses))}: "
-          + (f"{len(problems)} problem(s)" if problems else "ok"))
+    print(f"{summary}: " + (f"{len(problems)} problem(s)" if problems else "ok"))
+    print(f"next: {next_step}")
     return 1 if problems else 0
+
+
+def _init(cwd, wave_arg):
+    path, configured = _locate(cwd, wave_arg)
+    for name in sorted(_harnesses(config.resolve(path))) if configured else ():
+        try:
+            # Only trusted user adapters (~/.config/wavedev/adapters) and built-ins; never wave adapters_path.
+            adapter = chats.load_adapter("harness", name, {}, path)
+        except WavedevError:
+            continue  # Project adapters are never executed here; doctor reports them.
+        if hasattr(adapter, "setup"):
+            print(adapter.setup())
+    _skills("install", None)  # After setup, which may create ~/.codex and so add a skills target.
+    return _doctor(cwd, wave_arg)
+
+
+def _skill_targets(directory: Path | None = None) -> list[Path]:
+    if directory is not None:
+        return [directory.expanduser()]
+    home = Path.home()
+    return [home / ".agents/skills", *(home / dot / "skills" for dot in (".claude", ".codex") if (home / dot).is_dir())]
+
+
+def _tree(root: Path) -> dict:
+    return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def _stale_skills() -> list[Path]:
+    """Default targets holding any wavedev skill whose copy differs from the bundled one."""
+    with as_file(files("wavedev") / "data" / "skills") as source:
+        bundled = {p.name: _tree(p) for p in source.iterdir() if (p / "SKILL.md").is_file()}
+    return [target for target in _skill_targets()
+            if any((target / name).is_dir() for name in bundled)
+            and any(not (target / name).is_dir() or _tree(target / name) != tree for name, tree in bundled.items())]
 
 
 def _skills(action: str, directory: Path | None) -> int:
@@ -96,14 +161,7 @@ def _skills(action: str, directory: Path | None) -> int:
     if action == "path":
         print(source_ref)
         return 0
-    if directory is not None:
-        targets = [directory.expanduser()]
-    else:
-        home = Path.home()
-        targets = [home / ".agents/skills"]
-        for dot in (".claude", ".codex"):
-            if (home / dot).is_dir():
-                targets.append(home / dot / "skills")
+    targets = _skill_targets(directory)
     with as_file(source_ref) as source:
         source = source.resolve()
         targets = [target.resolve() for target in targets]
@@ -173,6 +231,7 @@ def main(argv=None) -> int:
     up.add_argument("--harness")
     plan.add_argument("--profile")
     command("open", "run a chat in this terminal").add_argument("target")
+    command("init", "install/refresh skills, set up configured harnesses, and run doctor (safe to re-run)")
     command("doctor", "check prerequisites for this wave's config")
     command("setup", "configure a harness for wavedev").add_argument("harness")
     skills = command("skills", "install or locate bundled onboarding and adapter skills").add_subparsers(dest="action", required=True)
@@ -256,6 +315,8 @@ def main(argv=None) -> int:
             return _tool(args)
         elif args.command == "doctor":
             return _doctor(cwd, getattr(args, "wave", None))
+        elif args.command == "init":
+            return _init(cwd, getattr(args, "wave", None))
         elif args.command == "setup":
             # Only trusted user adapters (~/.config/wavedev/adapters) and built-ins; never wave adapters_path.
             adapter = chats.load_adapter("harness", args.harness, {}, cwd)
