@@ -136,6 +136,6 @@ Config is found from the wave folder upward, never from your repo or current dir
 ## More
 
 - [Design](docs/design.md) (how it works), [decisions](docs/decisions.md) (why), [roadmap](ROADMAP.md).
-- Older waves keep working after upgrades; `wavedev migrate --wave <dir>` rewrites one at the current format.
+- **Upgrades & compatibility:** Follows semantic versioning with versioned state and config schemas (`schema_version`) — existing waves keep working across upgrades (even mid-wave), and `wavedev migrate --wave <dir>` upgrades a wave's files in place.
 - Custom terminals or agent CLIs: one Python file in `~/.config/wavedev/adapters/`; the `wavedev-adapter` skill walks your agent through it.
 - [Contributing](CONTRIBUTING.md) · [Apache-2.0](LICENSE) · Banner: Kazimir Malevich, *The Knife Grinder (Principle of Glittering)*, 1912–13, public domain.
