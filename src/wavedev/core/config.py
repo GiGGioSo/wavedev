@@ -1,6 +1,7 @@
 import os
 import tomllib
 from collections.abc import Mapping
+from functools import cache
 from importlib.resources import files
 from pathlib import Path
 
@@ -61,6 +62,11 @@ def _from_env(env: Mapping[str, str]) -> dict:
     return layer
 
 
+@cache
+def _defaults() -> dict:
+    return _load(files("wavedev") / "data" / "defaults.toml")
+
+
 def resolve(wave: Path, guide_meta: dict | None = None, overrides: dict | None = None,
             flags: dict | None = None, env: Mapping[str, str] | None = None,
             home: Path | None = None) -> dict:
@@ -77,7 +83,7 @@ def resolve(wave: Path, guide_meta: dict | None = None, overrides: dict | None =
             break
 
     layers = [
-        _load(files("wavedev") / "data" / "defaults.toml"),
+        _defaults(),
         _load(home / ".config/wavedev/config.toml"),
         *reversed(directories),
         _load(wavedev_dir(wave) / "config.toml"),

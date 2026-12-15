@@ -1,5 +1,7 @@
 import hashlib
+import os
 import re
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -20,14 +22,37 @@ def _read(wave, rid):
     return review
 
 
-def _snapshot(wave, gid, sha):
-    # The guide may have been renamed since done. Look up its ID in the old tree.
-    names = history._git(wave, "ls-tree", "--name-only", "-z", "--end-of-options", sha).stdout.split("\0")
-    matches = [name for name in names if name.startswith(gid + "_") and name.endswith(".md")]
-    if len(matches) != 1:
-        raise WavedevError(f"expected one guide {gid} in snapshot {sha}")
-    return "\n\n".join(f"{name} at {sha}:\n" + history._git(wave, "cat-file", "blob", f"{sha}:{name}").stdout
-                       for name in (matches[0], f"reports/{gid}.md"))
+def _snapshots(wave, versions):
+    """Fetch guide + report blobs for all guides in one batched cat-file call."""
+    trees = {}
+    specs = []
+    for gid, sha in versions.items():
+        if sha not in trees:
+            trees[sha] = history._git(wave, "ls-tree", "--name-only", "-z", "--end-of-options", sha).stdout.split("\0")
+        matches = [name for name in trees[sha] if name.startswith(gid + "_") and name.endswith(".md")]
+        if len(matches) != 1:
+            raise WavedevError(f"expected one guide {gid} in snapshot {sha}")
+        specs.append((sha, matches[0]))
+        specs.append((sha, f"reports/{gid}.md"))
+    env = os.environ.copy()
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        env.pop(key, None)
+    cmd = ["git", f"--git-dir={history._directory(wave)}", "cat-file", "--batch"]
+    payload = "".join(f"{sha}:{name}\n" for sha, name in specs).encode("utf-8")
+    proc = subprocess.run(cmd, cwd=wave, env=env, input=payload, capture_output=True)
+    if proc.returncode:
+        raise WavedevError(f"history git cat-file: {proc.stderr.decode('utf-8', 'replace').strip()}")
+    raw, pos, blocks = proc.stdout, 0, []
+    for sha, name in specs:
+        nl = raw.index(b"\n", pos)
+        header = raw[pos:nl].decode("utf-8").split()
+        if len(header) != 3 or header[1] != "blob":
+            raise WavedevError(f"missing snapshot blob {sha}:{name}")
+        size = int(header[2])
+        start = nl + 1
+        blocks.append(f"{name} at {sha}:\n" + raw[start:start + size].decode("utf-8"))
+        pos = start + size + 1
+    return "\n\n".join(blocks)
 
 
 def _write_diff(wave, path, states):
@@ -55,7 +80,7 @@ def start(wave, gids, route, caller):
         raise WavedevError("review requires guides and route none or each")
     wave = wave.resolve()
     with store.lock(wave):
-        states, versions, snapshots = [], {}, []
+        states, versions = [], {}
         review_key = None
         for gid in dict.fromkeys(g.zfill(2) for g in gids):
             guide = guides.lookup(wave, gid)
@@ -76,9 +101,9 @@ def start(wave, gids, route, caller):
                 )
             states.append(state)
             versions[gid] = sha
-            snapshots.append(_snapshot(wave, gid, sha))
         if not states:
             raise WavedevError("all review guides are dropped")
+        snapshots_text = _snapshots(wave, versions)
         directory = store.wavedev_dir(wave) / "reviews"
         directory.mkdir(exist_ok=True)
         n = max((int(p.stem[1:]) for p in directory.iterdir() if re.fullmatch(r"R[0-9]+", p.stem)), default=0) + 1
@@ -87,7 +112,7 @@ def start(wave, gids, route, caller):
         try:
             _write_diff(wave, diff, states)
             chats._new_chat(wave, cfg, None, rid, "review", git.repo(wave), prompt_vars={
-                "guides": ", ".join(versions), "diff": diff, "snapshots": "\n\n".join(snapshots),
+                "guides": ", ".join(versions), "diff": diff, "snapshots": snapshots_text,
             })
         except Exception:
             diff.unlink(missing_ok=True)

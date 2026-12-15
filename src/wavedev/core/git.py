@@ -1,12 +1,15 @@
 """Project repository git: base/head, ranges, commit claiming, patches, worktrees."""
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import WavedevError, config, store
+
+_HEX40 = re.compile(r"[0-9a-f]{40}")
 
 
 def configured_repo(wave: Path, cfg: dict) -> Path | None:
@@ -26,6 +29,21 @@ def run(cwd: Path, *args, allowed=(0,), env=None, text=True) -> subprocess.Compl
 
 
 def head(cwd: Path) -> str | None:
+    dot_git = cwd / ".git"
+    if not os.environ.get("GIT_DIR") and dot_git.is_dir():
+        head_file = dot_git / "HEAD"
+        if head_file.is_file():
+            ref = head_file.read_text(encoding="utf-8").strip()
+            if _HEX40.fullmatch(ref):
+                return ref
+            if ref.startswith("ref: refs/"):
+                target = dot_git / ref[5:]
+                if target.is_file():
+                    sha = target.read_text(encoding="utf-8").strip()
+                    if _HEX40.fullmatch(sha):
+                        return sha
+                elif not (dot_git / "packed-refs").is_file() and not (dot_git / "reftable").exists():
+                    return None
     result = run(cwd, "rev-parse", "--verify", "HEAD", allowed=(0, 128))
     return result.stdout.strip() if not result.returncode else None
 

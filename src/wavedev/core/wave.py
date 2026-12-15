@@ -143,6 +143,16 @@ def create(wave: Path, repo: Path) -> dict:
 
 
 def repo_git_dir(cwd: Path) -> Path | None:
+    if not os.environ.get("GIT_DIR") and not os.environ.get("GIT_CEILING_DIRECTORIES"):
+        resolved = cwd.resolve()
+        for parent in (resolved, *resolved.parents):
+            dot = parent / ".git"
+            if dot.is_dir() and (dot / "HEAD").is_file():
+                return dot
+            if dot.is_file():
+                break
+        else:
+            return None
     result = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
                             cwd=cwd, capture_output=True, text=True)
     return None if result.returncode else Path(result.stdout.rstrip("\n"))
@@ -201,7 +211,7 @@ def status_text(wave: Path, show_all: bool = False) -> str:
         current_version = history.version(wave, guide.id, current)
         parts.append(f"v{current_version}")
         sent = state["seen"]["last_sent"]
-        if sent:
+        if sent and sent != current:
             sent_version = history.version(wave, guide.id, sent)
             if sent_version != current_version:
                 parts.append(f"behind v{sent_version}→v{current_version}")
