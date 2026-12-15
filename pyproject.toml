@@ -38,8 +38,13 @@ wavedev = "wavedev.cli:main"
 [dependency-groups]
 dev = [
     "pytest",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.17.7",
 ]
+
+[tool.pytest.ini_options]
+addopts = ["-n", "auto", "--dist=load", "--maxschedchunk=2"]
+tmp_path_retention_policy = "failed"
 
 [tool.ruff]
 line-length = 120
