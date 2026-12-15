@@ -105,7 +105,7 @@ wavedev when 01 02 done -- review 01 02 --route each
 wavedev manager               # optional helper chat
 ```
 
-Already deep in an existing chat? Run `wavedev up ~/waves/auth`, exit the chat, then `wavedev open planner` to resume that conversation with the planner profile and tools.
+Already deep in a chat? Run `wavedev up ~/waves/auth` and exit the chat. With Tern or `tmux`, wavedev arranges to open the wave session with your conversation as planner alongside a manager. Run `wavedev enter` to enter manually. With `frontend = "none"`, use `wavedev open planner` in the current terminal.
 
 ## What makes it different
 
@@ -170,7 +170,7 @@ run = "ntfy publish wave '{guide} done'"
 | Runtime override | `wavedev set 03 profile quick` |
 | Environment | `WAVEDEV_FRONTEND=none wavedev start 01` |
 
-Full reference, defaults, and merge order: [design §5](https://github.com/GiGGioSo/wavedev/blob/main/docs/design.md#5-config).
+Inspect effective settings with `wavedev config [guide]`. Browse `wavedev docs` or see [design §5](https://github.com/GiGGioSo/wavedev/blob/main/docs/design.md#5-config) for defaults and merge order.
 
 ## More
 

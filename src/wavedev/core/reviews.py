@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from . import WavedevError, chats, events, git, guides, history, store
+from . import WavedevError, chats, config, events, git, guides, history, store
 
 
 def _record_path(wave, rid):
@@ -56,6 +56,7 @@ def start(wave, gids, route, caller):
     wave = wave.resolve()
     with store.lock(wave):
         states, versions, snapshots = [], {}, []
+        review_key = None
         for gid in dict.fromkeys(g.zfill(2) for g in gids):
             guide = guides.lookup(wave, gid)
             if guide.status == "dropped":
@@ -64,6 +65,15 @@ def start(wave, gids, route, caller):
             sha = state["seen"]["done"]
             if state["phase"] != "done" or not sha:
                 raise WavedevError(f"guide {gid} is not done")
+            gcfg = guides.settings(wave, guide)
+            profile, settings = config.resolve_role_chat(gcfg, "review")
+            key = profile, settings.get("harness"), settings.get("model")
+            if review_key is None:
+                review_key, cfg = key, gcfg
+            elif key != review_key:
+                raise WavedevError(
+                    "guides have conflicting review settings; review them separately or align their overrides"
+                )
             states.append(state)
             versions[gid] = sha
             snapshots.append(_snapshot(wave, gid, sha))
@@ -76,7 +86,7 @@ def start(wave, gids, route, caller):
         diff = directory / f"{rid}.diff"
         try:
             _write_diff(wave, diff, states)
-            chats._new_chat(wave, guides.settings(wave, None), None, rid, "review", git.repo(wave), prompt_vars={
+            chats._new_chat(wave, cfg, None, rid, "review", git.repo(wave), prompt_vars={
                 "guides": ", ".join(versions), "diff": diff, "snapshots": "\n\n".join(snapshots),
             })
         except Exception:

@@ -12,7 +12,9 @@ from .core import (
     WavedevError,
     chats,
     config,
+    docs,
     git,
+    guides,
     mcp,
     migrate,
     store,
@@ -44,7 +46,10 @@ def _prepare_wave(path, repo, profile=None, session=None):
         if settings:
             raise WavedevError("--profile and --session are only available for a new wave")
     else:
-        configured = git.configured_repo(path, config.resolve(path, flags=settings))
+        cfg = config.resolve(path, flags=settings)
+        if cfg["session"] == "current" and not (directory / "config.toml").exists():
+            settings["session"] = chats.resolve_session_name(path, cfg, os.environ)
+        configured = git.configured_repo(path, cfg)
         repo = (repo or configured or Path.cwd()).expanduser().resolve()
         if configured and configured != repo:
             settings["repo"] = str(repo)
@@ -251,6 +256,42 @@ def _tool(args):
     return 0
 
 
+def _start_args(args):
+    params = {"guides": args.guides}
+    for key in ("profile", "plan", "isolation"):
+        if (value := getattr(args, key)) is not None:
+            params[key] = value
+    overrides = {}
+    for field in ("model", "harness"):
+        for role in ("plan", "impl"):
+            value = getattr(args, f"{role}_{field}")
+            if value is None:
+                value = getattr(args, field)
+            if value is not None:
+                overrides[f"roles.{role}.{field}"] = value
+    for item in args.set or ():
+        key, sep, value = item.partition("=")
+        if not sep:
+            raise WavedevError(f"invalid --set {item!r}: expected KEY=VALUE")
+        overrides[key] = value
+    if overrides:
+        params["overrides"] = overrides
+    return params
+
+
+def _docs(args):
+    if not args.args:
+        pages = docs.list_pages()
+        return json.dumps(pages) if args.json else docs.format_index(pages)
+    if args.args[0] == "search":
+        results = docs.search(args.args[1:], limit=args.limit)
+        return json.dumps(results) if args.json else docs.format_search(results)
+    if len(args.args) == 1:
+        page = docs.read_page(args.args[0])
+        return json.dumps(page) if args.json else page["content"]
+    raise WavedevError("usage: wavedev docs [PAGE | search WORD...]")
+
+
 class _VersionAction(argparse.Action):
     def __init__(self, option_strings, dest=argparse.SUPPRESS, default=argparse.SUPPRESS, help="show program's version number and exit"):
         super().__init__(option_strings=option_strings, dest=dest, default=default, nargs=0, help=help)
@@ -268,12 +309,19 @@ def main(argv=None) -> int:
     common.add_argument("--wave", metavar="PATH", default=argparse.SUPPRESS)
     parser = argparse.ArgumentParser(prog="wavedev", parents=[common])
     parser.add_argument("-V", "--version", action=_VersionAction)
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
-    def command(name, help):
-        return commands.add_parser(name, parents=[common], help=help)
+    def command(name, help, **kwargs):
+        return commands.add_parser(name, parents=[common], help=help, **kwargs)
 
     command("status", "show wave and guide state").add_argument("--all", action="store_true")
+    summary = command("config", "show resolved config, profiles, and effective roles")
+    summary.add_argument("guide", nargs="?")
+    summary.add_argument("--json", action="store_true")
+    reference = command("docs", "read bundled wavedev reference documentation")
+    reference.add_argument("args", nargs="*")
+    reference.add_argument("--limit", type=int, default=20)
+    reference.add_argument("--json", action="store_true")
     events = command("events", "read recent events")
     events.add_argument("--since", type=int, default=argparse.SUPPRESS)
     events.add_argument("--limit", type=int, default=argparse.SUPPRESS)
@@ -286,6 +334,14 @@ def main(argv=None) -> int:
         sub.add_argument("--repo", type=Path)
         sub.add_argument("--session")
     up.add_argument("--harness")
+    up.add_argument("--no-handoff", action="store_true")
+    enter = command("enter", "open or focus the wave session (planner + auto-manager)")
+    handoff = commands.add_parser("_handoff", parents=[common])
+    handoff.add_argument("--pid", type=int, required=True)
+    handoff.add_argument("--start")
+    handoff.add_argument("--timeout", type=float, default=300.0)
+    for sub in (plan, up, enter, handoff):
+        sub.add_argument("--no-manager", action="store_true")
     command("open", "run a chat in this terminal").add_argument("target")
     command("init", "install/refresh skills, set up configured harnesses, and run doctor (safe to re-run)")
     command("doctor", "check prerequisites for this wave's config")
@@ -315,9 +371,19 @@ def main(argv=None) -> int:
     command("triggers", "list triggers")
     command("cancel_trigger", "cancel a trigger").add_argument("id", type=int)
     command("manager", "start the wave's manager")
-    command("start", "start worker chats").add_argument("guides", nargs="+")
+    start = command("start", "start worker chats")
+    start.add_argument("guides", nargs="+")
+    start.add_argument("--profile")
+    planning = start.add_mutually_exclusive_group()
+    planning.add_argument("--plan", action="store_true", default=None)
+    planning.add_argument("--no-plan", dest="plan", action="store_false")
+    start.add_argument("--isolation")
+    for field in ("model", "harness"):
+        for prefix in ("", "plan-", "impl-"):
+            start.add_argument(f"--{prefix}{field}")
+    start.add_argument("--set", action="append", metavar="KEY=VALUE")
     command("impl", "accept a guide's plan and start implementation").add_argument("guide")
-    setting = command("set", "override a guide setting")
+    setting = command("set", "override a guide setting", epilog=f"allowed keys: {guides.ALLOWED_SETTINGS_TEXT}")
     setting.add_argument("guide")
     setting.add_argument("key")
     setting.add_argument("value")
@@ -390,7 +456,11 @@ def main(argv=None) -> int:
             return _skills(args.action, getattr(args, "dir", None))
         elif args.command == "prompts":
             return _prompts(args)
+        elif args.command == "docs":
+            print(_docs(args))
         elif args.command in ("plan", "up"):
+            if "WAVEDEV_CHAT" in os.environ:
+                raise WavedevError(f"{args.command} cannot run from a managed chat")
             path = _resolve_wave_dir(args.wave_dir, cwd)
             if args.command == "up":
                 cfg = config.resolve(path, flags={"profile": args.profile} if args.profile is not None else None)
@@ -403,20 +473,62 @@ def main(argv=None) -> int:
             repo = Path(record["cwd"])
             if wave.repo_git_dir(repo) is not None:
                 wave.write_pointer(repo, path)
-            print("wavedev open planner" if args.command == "up" else chats.launch_hint(path, "planner"), flush=True)
-            if args.command == "plan" and config.resolve(path)["frontend"] == "none":
+            cfg = config.resolve(path)
+            if args.command == "up":
+                if cfg["frontend"] == "none":
+                    print("wavedev open planner")
+                else:
+                    harness_pid = None if args.no_handoff else chats.find_harness_pid(session[0])
+                    enter_hint = "wavedev enter --no-manager" if args.no_manager else "wavedev enter"
+                    if harness_pid is not None:
+                        chats.arm_handoff(path, harness_pid, auto_manager=False if args.no_manager else None)
+                        print(f"handoff armed (pid {harness_pid}, 5m window): exit this chat to enter the wave, "
+                              f"or run: {enter_hint}")
+                    elif cfg["frontend"] == "tmux" and not os.environ.get("TMUX"):
+                        session_name = chats.resolve_session_name(path, cfg).replace("{wave}", path.name)
+                        print(f"{enter_hint}  (then: tmux attach -t {session_name})")
+                    else:
+                        print(enter_hint)
+            elif cfg["frontend"] == "none":
+                print(chats.launch_hint(path, "planner"), flush=True)
                 _open(path, "planner")
+            else:
+                if cfg["auto_manager"] and not args.no_manager:
+                    chats.ensure_manager(path)
+                try:
+                    chats.focus(path, "planner")
+                except WavedevError:
+                    pass
+                print(chats.launch_hint(path, "planner"))
         else:
             params = vars(args)
             name = params.pop("command")
+            if name == "_handoff" and "WAVEDEV_CHAT" in os.environ:
+                raise WavedevError("handoff cannot run from a managed chat")
             path = wave.find_wave(cwd, params.pop("wave", None))
-            if name in ("manager", "worktree", "migrate") and (cid := os.environ.get("WAVEDEV_CHAT")):
+            if name in ("enter", "worktree", "migrate") and (cid := os.environ.get("WAVEDEV_CHAT")):
                 if (role := chats.read(path, cid)["role"]) not in ("planner", "manager"):
                     raise WavedevError(f"{role} cannot call {name}")
             if name == "mcp":
+                if env_chat := os.environ.get("WAVEDEV_CHAT"):
+                    env_wave = os.environ.get("WAVEDEV_WAVE")
+                    if args.chat != env_chat or (env_wave and path.resolve() != Path(env_wave).resolve()):
+                        raise WavedevError("mcp caller identity mismatch")
                 mcp.serve(path, args.chat, sys.stdin, sys.stdout)
-            elif name == "manager":
-                print(chats.launch_hint(path, chats.start_chat(path, name)["id"]))
+            elif name == "config":
+                info = config.describe(path, args.guide)
+                print(json.dumps(info) if args.json else config.format_summary(info))
+            elif name == "enter":
+                result = chats.enter(path, auto_manager=False if args.no_manager else None)
+                if result["manual"]:
+                    _open(path, "planner")
+                else:
+                    print(result["planner"])
+                    if result["manager"]:
+                        print(result["manager"])
+            elif name == "_handoff":
+                chats.run_handoff(path, args.pid, auto_manager=False if args.no_manager else None,
+                                  timeout=args.timeout, start=args.start)
             elif name == "open":
                 _open(path, args.target)
             elif name == "worktree":
@@ -427,6 +539,8 @@ def main(argv=None) -> int:
                 caller = None
                 if name not in ("status", "events", "question", "peek", "changes", "triggers"):
                     caller = os.environ.get("WAVEDEV_CHAT") or None
+                if name == "start":
+                    params = _start_args(args)
                 if name == "findings":
                     params["text"] = sys.stdin.read()
                 if name in ("send", "why") and "text" in params:

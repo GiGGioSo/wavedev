@@ -1,5 +1,6 @@
 frontend = "tmux"
 session = "wave-{wave}"
+auto_manager = true
 repo = ""
 waves_dir = ""
 add_dirs = []

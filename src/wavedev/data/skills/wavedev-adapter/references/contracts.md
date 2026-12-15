@@ -7,7 +7,7 @@ from pathlib import Path
 from collections.abc import Mapping
 
 NAME = "<name>"  # Also checked on PATH by `wavedev doctor` (unless NAME == "none")
-CAPS = {"type", "respawn", "status", "layout"}  # Declare only supported caps
+CAPS = {"type", "respawn", "status", "layout", "focus"}  # Declare only supported caps
 
 def open(session: str, chat_id: str, label: str, argv: list[str], cwd: Path) -> str | None: ...
 def alive(handle: str) -> bool: ...
@@ -28,7 +28,12 @@ def status(session: str, text: str) -> None: ...
 # Required if "layout" in CAPS:
 def layout(mode: str, handles: list[str]) -> None: ...  # mode in {"side", "stack", "tiled", "tabs"}
 
+# Required if "focus" in CAPS:
+def focus(handle: str) -> None: ...  # Bring the target pane to the foreground
+
 # Optional:
+def current_session(env: Mapping) -> str | None: ...  # Caller’s frontend session, if known
+def same_pane(handle: str, env: Mapping) -> bool: ...  # Does the handle point to the caller’s pane?
 def doctor() -> list[str]: ...  # Replaces the default `shutil.which(NAME)` check in `wavedev doctor`
 ```
 

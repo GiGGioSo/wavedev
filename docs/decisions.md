@@ -46,7 +46,8 @@ wavedev is a bet on **generality, extensibility, and extreme user adaptation** o
   - It can use all coordination tools, including sending guide updates to affected workers.
   - Both ways of starting a planner produce a tracked chat:
     - `wavedev plan` starts a new planner and creates the wave if needed. The directory can be empty.
-    - `wavedev up` registers an existing conversation and prints the command to resume it. Exit the chat and run that command to continue with the planner profile and tools.
+    - `wavedev up` adopts an existing conversation. Exit the chat to hand it off to wavedev, or run `wavedev enter` after exiting if automatic handoff is unavailable or disabled.
+  - On tmux and Tern, `plan` and `enter` bring the planner and manager into the same session as the workers and focus the planner. The manager starts by default (`auto_manager = true`); use `--no-manager` to skip it once. With `frontend = "none"`, resume an adopted planner with `wavedev open planner`.
 - **Manager**: a fresh chat on a cheaper model by default. It starts with the manager instructions, wave index and status, not a copy of the planner's conversation. Its tasks include:
   - starting chats and arranging layouts
   - routing findings
@@ -156,8 +157,10 @@ Settings apply in this order, from lowest to highest priority (see [design §5](
 3. Directory-level `wavedev.toml` files. Walk up from the wave directory, stopping before `$HOME` or after a file with `root = true`. The nearest file wins, so waves can inherit project settings. (`waves_dir`, used to resolve bare wave names before a wave path exists, walks up from the current directory instead.)
 4. Wave config (`.wavedev/config.toml`).
 5. Guide front matter.
-6. Per-guide runtime overrides (`wavedev set`, stored in guide state).
+6. Per-guide runtime overrides (`wavedev set` or `start` overrides, stored in guide state).
 7. Environment variables (`WAVEDEV_*`).
 8. Command flags.
 
-The `session` setting names the tmux or Tern session. The default, `wave-{wave}`, gives each wave its own session.
+The `session` setting names the tmux or Tern session. The default, `wave-{wave}`, gives each wave its own session. Use `session = "current"` to keep the wave in the session you're already using.
+
+Use `wavedev config [guide]` to inspect resolved roles and profiles and `wavedev docs` to browse the bundled reference. `set` and `start` can change a guide's chat profile, model, effort or harness for one role without changing shared defaults.

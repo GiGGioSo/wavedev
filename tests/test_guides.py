@@ -68,3 +68,54 @@ def test_report_refuses_symlinks(wave, directory):
     with pytest.raises(WavedevError):
         guides.write_report(wave, "01", REPORT)
     assert sentinel.read_text() == "outside"
+
+
+def test_role_settings_record_effective_values_and_clear_cleanly(wave):
+    (wave / "01_task.md").touch()
+    (wave / "wavedev.toml").write_text('[chats.custom]\nharness = "local"\nmodel = "base:low"')
+    changes = [
+        ("roles.impl", " custom ", "default", "custom"),
+        ("roles.impl.model", "123", "base:low", "123"),
+        ("roles.impl.model", ":medium", "123", "base:medium"),
+        ("roles.impl.harness", "fake", "local", "fake"),
+        ("roles.impl.model", "", "base:medium", "base:low"),
+        ("roles.impl.harness", "", "fake", "local"),
+        ("roles.impl", "", "custom", "default"),
+    ]
+    for key, raw, _, _ in changes:
+        guides.set_setting(wave, "1", key, raw, "manager")
+        if raw == ":medium":
+            assert guides.load_state(wave, "01")["overrides"]["role_overrides"]["impl"]["model"] == raw
+    state = guides.load_state(wave, "01")
+    assert state["overrides"] == {}
+    assert [(e["key"], e["from"], e["to"], e["by"]) for e in state["settings_history"]] == [
+        (key, old, new, "manager") for key, _, old, new in changes
+    ]
+
+
+@pytest.mark.parametrize(("key", "raw"), [
+    ("roles.manager", "cheap"), ("roles.impl", "missing"), ("roles.impl.harness", "a/b"), ("roles.impl.model", ":"),
+    ("roles.impl.harness", "nonexistent-adapter"),
+])
+def test_invalid_role_settings_do_not_persist(wave, key, raw):
+    (wave / "01_task.md").touch()
+    with pytest.raises(WavedevError):
+        guides.set_setting(wave, "1", key, raw, None)
+    assert not guides.load_state(wave, "01")["settings_history"]
+
+
+def test_batch_validates_simulated_settings_for_every_guide_before_saving(wave):
+    (wave / "01_first.md").touch()
+    (wave / "02_second.md").write_text("---\nchats:\n  custom:\n    model: ''\n---\n")
+    (wave / "wavedev.toml").write_text('[chats.custom]\nmodel = "base"')
+    guides.set_setting(wave, "1", "plan", "false", None)
+    before = guides.load_state(wave, "01")
+    settings = {"roles.impl": "custom", "roles.impl.model": ":medium"}
+    with pytest.raises(WavedevError, match="no base model"):
+        guides.apply_overrides(wave, ["1", "2"], settings, "manager")
+    assert guides.load_state(wave, "01") == before
+    assert not (wave / ".wavedev/guides/02.json").exists()
+    (wave / "02_second.md").write_text("---\nchats:\n  custom:\n    model: other\n---\n")
+    entries = guides.apply_overrides(wave, ["1", "2"], settings, "manager")
+    assert [entry["to"] for entry in entries] == ["custom", "base:medium", "custom", "other:medium"]
+    assert guides.load_state(wave, "02")["settings_history"] == entries[2:]

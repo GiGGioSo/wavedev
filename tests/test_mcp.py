@@ -33,6 +33,7 @@ def test_mcp_exposes_and_enforces_chat_role(wave, role):
     names = {t["name"] for t in listed["result"]["tools"]}
     assert names == ({"report", "done"} if worker else {
         "status", "peek", "events", "question", "send", "start", "impl", "prune", "reopen",
+        "config", "docs", "manager",
         "record_change", "why", "changes", "commit_propose", "commit", "commits",
         "review", "when", "triggers", "cancel_trigger", "set", "layout", "ask"})
     if not worker:

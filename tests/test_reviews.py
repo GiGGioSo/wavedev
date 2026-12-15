@@ -28,6 +28,17 @@ def test_refuses_missing_dropped_or_incomplete_guide_before_launch(wave):
     assert not list((wave / ".wavedev/chats").glob("R*"))
 
 
+def test_review_uses_guide_model_and_rejects_conflicting_batch(wave):
+    for gid in ("01", "02"):
+        tools.call(wave, "done", {}, worker(wave, gid))
+    guides.set_setting(wave, "01", "roles.review.model", "review-model", None)
+    rid = reviews.start(wave, ["01"], "none", None)
+    assert chats.read(wave, rid)["model"] == "review-model"
+    with pytest.raises(WavedevError, match="conflicting review settings"):
+        reviews.start(wave, ["01", "02"], "none", None)
+    assert not guides.load_state(wave, "02")["reviews"]
+
+
 def test_combines_only_claimed_commits_and_saved_patches_using_done_versions(wave):
     repo = git.repo(wave)
     first, second = worker(wave, "01"), worker(wave, "02")

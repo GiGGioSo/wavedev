@@ -1,0 +1,88 @@
+# Command line reference
+
+Use wavedev commands to launch chats, inspect waves, configure guides and manage completed work.
+
+## Invocation
+
+Prefix each command below with `wavedev`. Use `--wave PATH` to select a wave explicitly,
+`--help` for command syntax and `-V` or `--version` for the installed version.
+A target can be a chat ID such as `planner`, `01-a` or `R1`, or a guide ID for its worker.
+
+## Start and return
+
+- `plan DIR [--repo PATH] [--profile NAME] [--session NAME] [--no-manager]`: launch a planner.
+- `up DIR [--repo PATH] [--profile NAME] [--harness NAME] [--session ID] [--no-manager] [--no-handoff]`:
+  adopt the current chat, then exit it. Here `--session` identifies the harness conversation,
+  not a frontend session. Supply the harness and ID when detection fails.
+- `enter [--no-manager]`: return to the planner, including after a manual handoff.
+- `manager`: bring up the manager. `open TARGET`: run a chat in this terminal.
+- `use DIR`: set the repository's active wave. An existing local wave wins over `waves_dir`.
+
+## Inspect and configure
+
+- `status [--all]`: inspect guides, reviews and waiting chats.
+- `events [--since SEQ] [--limit N]`: recent events, or events after a sequence number.
+- `config [GUIDE] [--json]`: inspect merged settings, role assignments, profiles and chats.
+- `docs [PAGE | search WORD ...] [--limit N] [--json]`: list pages, read one or search sections.
+  Search requires all words in a section, including its heading and page title.
+- `set GUIDE KEY VALUE`: persist a guide override. See `wavedev docs profiles` for allowed keys.
+
+## Start workers
+
+`start GUIDE ...` accepts the following settings for the selected guides:
+
+- `--profile NAME`, `--plan` or `--no-plan`, `--isolation none|wave|guide`.
+- `--model MODEL`, `--plan-model MODEL`, `--impl-model MODEL`.
+- `--harness NAME`, `--plan-harness NAME`, `--impl-harness NAME`.
+- `--set KEY=VALUE` for individual guide settings, including role overrides.
+
+```sh
+# Start planning with a lower effort; choose a different implementation model.
+wavedev start 01 --plan-model :medium --impl-model sol:high --impl-harness omp
+wavedev config 01
+```
+
+`impl GUIDE` approves the plan and starts implementation. Use only after approval.
+
+## Communicate and arrange
+
+- `peek TARGET [--lines N]`: inspect the screen (default 40 lines).
+- `question TARGET`: read the pending question or screen.
+- `ask TARGET QUESTION ...`: query a read-only fork, leaving the live chat alone.
+- `send TARGET TEXT ...`: send a message, not a plan approval or permission response.
+- `send TARGET --guide-update`: relay an amended guide. `send TARGET --findings R1`: relay review findings.
+- `layout tabs|side|stack|tiled [CHAT ...]`: arrange live chats.
+- `prune [CHAT ...]`: close named chats, or idle and done workers by default.
+- `reopen TARGET`: resume a closed chat through the frontend.
+
+## Changes and review
+
+- `record_change KIND GUIDE ... --why TEXT [--question TARGET] [--split-from ID] [--merged-into ID]`:
+  record an `amend`, `add`, `split`, `merge`, `drop` or `index` change.
+- `changes [GUIDE]`: inspect history. `why CHANGE TEXT ...`: supply a change reason.
+- `review GUIDE ... [--route none|each]`: review completed guides, optionally routing sections to workers.
+- `findings`: read the current review's findings from standard input in a review chat.
+- `commits GUIDE [--add REF ...] [--remove SHA ...]`: list or change commit claims.
+- `worktree remove [ID] [--delete-branch]`: remove a guide or shared wave worktree.
+  Branch deletion is forced when requested; integrate the work first.
+
+## Schedule
+
+- `when GUIDE ... EVENT -- COMMAND ...`: schedule one wavedev command, without the `wavedev` prefix.
+- `when GUIDE ... EVENT --sh 'COMMAND'`: human terminal only, outside managed chats and sandbox.
+- `triggers`: list pending actions. `cancel_trigger ID`: cancel one by number.
+
+## Setup and maintenance
+
+- `init`: refresh bundled skills, set up configured harnesses and run diagnostics.
+- `doctor`: check prerequisites. `setup HARNESS`: run harness-specific setup.
+- `prompts path`: locate templates. `prompts copy [NAME ...] [--dir PATH] [--force]`:
+  copy selected templates or all; `--force` replaces existing copies.
+- `skills path`: locate bundled skills. `skills install [--dir PATH]`: install or refresh them.
+- `migrate`: upgrade this wave's state files to the current schema.
+
+## Harness integration
+
+Adapters use `hook HARNESS NATIVE` for native events and `mcp --chat ID` for stdio tools.
+`tool --list` lists tools for the calling chat. `tool NAME --json` reads arguments from stdin.
+These tool commands require `WAVEDEV_WAVE` and `WAVEDEV_CHAT`; prefer the attached chat tools.

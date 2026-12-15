@@ -2,6 +2,7 @@ import gzip
 import importlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shlex
@@ -9,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -17,7 +19,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from types import ModuleType
 from uuid import uuid4
 
-from . import WavedevError, events, git, guides, prompts, store, tools
+from . import WavedevError, config, events, git, guides, prompts, store, tools
 from .wave import status_text
 
 # -P: never import a same-named module from the chat cwd (the project checkout).
@@ -131,7 +133,8 @@ def _context(wave, record, cfg, phase):
     add_dirs = list(cfg["add_dirs"])
     if not wave.is_relative_to(cwd) and str(wave) not in add_dirs:
         add_dirs.append(str(wave))
-    return Chat(cid, role, record["guide"], phase, record["profile"], cfg["chats"][record["profile"]],
+    settings = cfg["chats"][record["profile"]] | {"model": record["model"], "harness": record["harness"]}
+    return Chat(cid, role, record["guide"], phase, record["profile"], settings,
                 record["model"], record["session"], cwd, add_dirs, tools.for_role(role),
                 WAVEDEV_ARGV + ["mcp", "--wave", str(wave), "--chat", cid],
                 WAVEDEV_ARGV + ["hook", record["harness"]], wave,
@@ -188,6 +191,21 @@ def _frontend(wave, cfg, local=None):
     return load_adapter("frontend", name, cfg, wave)
 
 
+def resolve_session_name(wave: Path, cfg: dict, env: Mapping | None = None) -> str:
+    if cfg["session"] != "current":
+        return cfg["session"]
+    frontend = _frontend(wave, cfg)
+    current = frontend.current_session(os.environ if env is None else env) if hasattr(frontend, "current_session") else None
+    return current or "wave-{wave}"
+
+
+def _open_pane(frontend, chat, cfg, argv):
+    wave_id = store.read_json(store.wavedev_dir(chat.wave) / "wave.json")["id"]
+    session = resolve_session_name(chat.wave, cfg).replace("{wave}", wave_id)
+    label = f"{chat.role}:{chat.guide}" if chat.guide else chat.role
+    return frontend.open(session, chat.id, label, argv, chat.cwd)
+
+
 def _launch(chat, cfg, harness, mode, prompt, respawn=None):
     previous = _local(chat.wave, chat.id).get("launch")
     argv = _script(chat, harness.launch(chat, mode, prompt))
@@ -198,9 +216,7 @@ def _launch(chat, cfg, harness, mode, prompt, respawn=None):
             name = respawn.get("frontend", cfg["frontend"])
         else:
             name = cfg["frontend"]
-            wave_id = store.read_json(store.wavedev_dir(chat.wave) / "wave.json")["id"]
-            session = cfg["session"].replace("{wave}", wave_id)
-            pane = frontend.open(session, chat.id, f"{chat.role}:{chat.guide}" if chat.guide else chat.role, argv, chat.cwd)
+            pane = _open_pane(frontend, chat, cfg, argv)
     except BaseException:
         # The old process still carries the previous token; keep its exit hook valid.
         events.set_handle(chat.wave, chat.id, launch=previous)
@@ -217,16 +233,36 @@ def _worker_id(wave, gid):
     raise WavedevError(f"no free chat ID for {gid}")
 
 
+def _render_role_prompt(wave, cfg, guide, cid, role, cwd, settings, prompt_vars=None):
+    variables = dict(wave=wave, guide=guide.id if guide else None, guide_path=guide.path if guide else "",
+                     chat=cid, repo=cwd,
+                     commit_instruction="Commit your changes before calling done." if cfg["commit"]["instruct"] else "")
+    if role == "manager":
+        index = next(wave.glob("00_*.md"), None)
+        text = ""
+        if index:
+            try:
+                fd = os.open(index, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                with os.fdopen(fd, encoding="utf-8") as stream:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise WavedevError(f"unsafe index file: {index}")
+                    text = stream.read()
+            except OSError as exc:
+                raise WavedevError(f"unsafe index file: {index}") from exc
+        variables.update(index=text, status=status_text(wave))
+    if prompt_vars:
+        variables.update(prompt_vars)
+    return prompts.render(wave, role, cfg, settings, variables)
+
+
 def _new_chat(wave, cfg, guide, cid, role, cwd, pane=None, adopted=None, prompt_vars=None):
     gid = guide.id if guide else None
-    profile = cfg["roles"][role]
-    if profile not in cfg["chats"]:
-        raise WavedevError(f"unknown chat profile: {profile}")
-    if adopted and cfg["chats"][profile]["harness"] != adopted[0]:
+    profile, settings = config.resolve_role_chat(cfg, role)
+    if adopted and settings["harness"] != adopted[0]:
         profile = next((p for p, s in cfg["chats"].items() if s.get("harness") == adopted[0]), None)
         if profile is None:
             raise WavedevError(f"add a chat profile for harness {adopted[0]}")
-    settings = cfg["chats"][profile]
+        settings = dict(cfg["chats"][profile])
     name = settings["harness"]
     harness = load_adapter("harness", name, cfg, wave)
     session = adopted[1] if adopted else (str(uuid4()) if "preset_session" in harness.CAPS else None)
@@ -235,19 +271,12 @@ def _new_chat(wave, cfg, guide, cid, role, cwd, pane=None, adopted=None, prompt_
                   cwd=str(cwd), status="working", question=None, started=datetime.now(UTC).isoformat(),
                   ended=None, transcript=None)
     chat = _context(wave, record, cfg, role if guide else None)
-    variables = dict(wave=wave, guide=gid, guide_path=guide.path if guide else "", chat=cid, repo=chat.cwd,
-                     commit_instruction="Commit your changes before calling done." if cfg["commit"]["instruct"] else "")
-    if role == "manager":
-        index = next(wave.glob("00_*.md"), None)
-        variables.update(index=index.read_text(encoding="utf-8") if index else "", status=status_text(wave))
-    if prompt_vars:
-        variables.update(prompt_vars)
-    prompt = prompts.render(wave, role, cfg, settings, variables)
+    prompt = _render_role_prompt(wave, cfg, guide, cid, role, chat.cwd, settings, prompt_vars)
     if adopted:
         record["status"] = "idle"
         if source := harness.transcript(chat, None):
             chat.transcript_path = str(source)
-            events.set_handle(wave, cid, transcript_path=chat.transcript_path)
+        events.set_handle(wave, cid, adopted=True, transcript_path=chat.transcript_path)
         _script(chat, harness.launch(chat, "resume", prompt))
     else:
         _launch(chat, cfg, harness, "start", prompt, respawn=pane)
@@ -255,7 +284,7 @@ def _new_chat(wave, cfg, guide, cid, role, cwd, pane=None, adopted=None, prompt_
     return record
 
 
-def _start(wave, role, gid, by=None, adopted=None):
+def _start(wave, role, gid, by=None, adopted=None, *, if_missing=False):
     wave = wave.resolve()
     with store.lock(wave):
         guide = _guide(wave, gid, active=True)
@@ -285,6 +314,8 @@ def _start(wave, role, gid, by=None, adopted=None):
                 raise WavedevError(f"role {role} requires a guide")
             cid = role
             if info[role]:
+                if if_missing:
+                    return None
                 raise WavedevError(f"{role} already registered; reopen it instead")
         record = _new_chat(wave, cfg, guide, cid, role, cwd, adopted=adopted)
         if not guide:
@@ -309,10 +340,8 @@ def _harness_names(wave, cfg, planner):
 
 
 def detect_session(wave, cfg, name, session, env):
-    profile = cfg["roles"]["planner"]
-    if profile not in cfg["chats"]:
-        raise WavedevError(f"unknown chat profile: {profile}")
-    names = [name] if name else dict.fromkeys(_harness_names(wave, cfg, cfg["chats"][profile]["harness"]))
+    _, settings = config.resolve_role_chat(cfg, "planner")
+    names = [name] if name else dict.fromkeys(_harness_names(wave, cfg, settings["harness"]))
     for candidate in names:
         adapter = load_adapter("harness", candidate, cfg, wave)
         detected = adapter.own_session(env) if not (name and session) else None
@@ -329,7 +358,9 @@ def launch_hint(wave, cid):
     return f"wavedev open {cid}" if _local(wave, cid).get("manual") else cid
 
 
-def start_guides(wave, gids: list[str], by) -> list[str]:
+def start_guides(wave, gids: list[str], by, *, overrides: dict[str, str] | None = None) -> list[str]:
+    if overrides or len(gids) > 1:
+        guides.apply_overrides(wave, gids, overrides or {}, by, require_todo=True)
     return [_start(wave, None, gid, by)["id"] for gid in gids]
 
 
@@ -342,6 +373,110 @@ def _current(wave, target, active=False):
     return _context(wave, record, cfg, phase), cfg, record
 
 
+def focus(wave: Path, target: str) -> bool:
+    chat, cfg, _ = _current(wave, target)
+    local = _local(wave, chat.id)
+    pane = local.get("handle")
+    frontend = _frontend(wave, cfg, local)
+    if pane and "focus" in frontend.CAPS and frontend.alive(pane):
+        frontend.focus(pane)
+        return True
+    return False
+
+
+def ensure_manager(wave: Path) -> str | None:
+    record = _start(wave, "manager", None, if_missing=True)
+    return record["id"] if record else None
+
+
+def enter(wave: Path, *, auto_manager: bool | None = None) -> dict:
+    info = store.read_json(store.wavedev_dir(wave) / "wave.json")
+    if not info.get("planner"):
+        raise WavedevError("no planner registered; run wavedev plan or wavedev up")
+    cfg = guides.settings(wave, None)
+    if cfg["frontend"] == "none":
+        return {"planner": "wavedev open planner", "manager": None, "focused": False, "manual": True}
+    reopen(wave, "planner", if_closed=True)
+    want_manager = cfg["auto_manager"] if auto_manager is None else auto_manager
+    manager = None
+    if want_manager:
+        manager = ensure_manager(wave) or reopen(wave, "manager", if_closed=True)
+    try:
+        focused = focus(wave, "planner")
+    except WavedevError:
+        focused = False
+    return {"planner": "planner", "manager": manager, "focused": focused, "manual": False}
+
+
+def _pid_start(pid: int) -> str | None:
+    if pid < 1:
+        return None
+    result = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], text=True, capture_output=True,
+                            env=os.environ | {"LC_ALL": "C", "TZ": "UTC"})
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def find_harness_pid(harness_name: str, start_pid: int | None = None) -> int | None:
+    pid = os.getppid() if start_pid is None else start_pid
+    for _ in range(12):
+        if pid <= 1:
+            break
+        try:
+            result = subprocess.run(["ps", "-o", "ppid=,comm=,args=", "-p", str(pid)], capture_output=True, text=True)
+        except OSError:
+            break
+        fields = result.stdout.split(maxsplit=2)
+        if result.returncode or len(fields) != 3 or not fields[0].isdigit():
+            break
+        parent, comm, args = fields
+        name = Path(comm).name
+        if name == harness_name or (name in ("node", "bun", "python", "python3")
+                                    and any(Path(tok).name == harness_name for tok in args.split(maxsplit=2)[:2])):
+            return pid
+        pid = int(parent)
+    return None
+
+
+def arm_handoff(wave: Path, pid: int, *, auto_manager: bool | None = None, timeout: int = 300) -> None:
+    argv = WAVEDEV_ARGV + ["_handoff", "--wave", str(wave), "--pid", str(pid), "--timeout", str(timeout)]
+    if start := _pid_start(pid):
+        argv.extend(["--start", start])
+    if auto_manager is False:
+        argv.append("--no-manager")
+    subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def run_handoff(wave: Path, pid: int, *, auto_manager: bool | None = None, timeout: float = 300.0,
+                poll: float = 0.25, start: str | None = None) -> bool:
+    if not isinstance(pid, int) or pid <= 1:
+        raise WavedevError("handoff pid must be greater than 1")
+    if not math.isfinite(timeout) or not 0 < timeout <= 3600:
+        raise WavedevError("handoff timeout must be greater than 0 and at most 3600 seconds")
+    if not math.isfinite(poll) or poll <= 0:
+        raise WavedevError("handoff poll interval must be finite and positive")
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        except PermissionError:
+            pass
+        if start is not None and _pid_start(pid) != start:
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(poll, remaining))
+    try:
+        enter(wave, auto_manager=auto_manager)
+    except Exception as exc:
+        events.local_error(wave, f"handoff: {exc}")
+        return False
+    return True
+
+
 def ask(wave: Path, target: str, question: str) -> str:
     with store.lock(wave):
         chat, cfg, record = _current(wave, target)
@@ -351,12 +486,9 @@ def ask(wave: Path, target: str, question: str) -> str:
         harness = load_adapter("harness", name, cfg, wave)
         if "ask" not in harness.CAPS:
             raise WavedevError(f"{name} does not support ask")
-        profile = cfg["roles"]["ask"]
-        if profile not in cfg["chats"]:
-            raise WavedevError(f"unknown chat profile: {profile}")
-        if cfg["chats"][profile]["harness"] != name:
-            profile = chat.profile
-        settings = cfg["chats"][profile]
+        profile, settings = config.resolve_role_chat(cfg, "ask")
+        if settings["harness"] != name:
+            profile, settings = chat.profile, chat.settings
         fork = replace(chat, role="ask", profile=profile, settings=settings, model=settings["model"], tools=[])
         # A profile `prompt` replaces its own role's template, never the ask question.
         prompt = prompts.render(wave, "ask", cfg, settings | {"prompt": ""}, {
@@ -391,11 +523,11 @@ def _respawn_impl(wave, record, cfg, *, force=False):
         events.set_handle(wave, cid, respawn=False)
         return
     cwd = git.workdir(wave, state, cfg)
-    profile = cfg["roles"]["impl"]
-    if not force and record["cwd"] == str(cwd) and record["profile"] == profile:
+    profile, settings = config.resolve_role_chat(cfg, "impl")
+    if (not force and record["cwd"] == str(cwd) and record["profile"] == profile
+            and record["model"] == settings["model"] and record["harness"] == settings["harness"]):
         events.set_handle(wave, cid, respawn=False)
         return
-    settings = cfg["chats"][profile]
     local = _local(wave, cid)
     pane = local.get("handle")
     respawn = None
@@ -451,13 +583,29 @@ def _resume(chat, cfg, record, prompt):
     return chat.id
 
 
-def reopen(wave, target, prompt=None) -> str:
+def _started(wave, cid):
+    return any(e["chat"] == cid and e["name"] == "chat.started"
+               for e in store.read_jsonl(store.wavedev_dir(wave) / "events.jsonl"))
+
+
+def reopen(wave, target, prompt=None, *, if_closed=False) -> str | None:
     with store.lock(wave):
         chat, cfg, record = _current(wave, target)
         local = _local(wave, chat.id)
         pane = local.get("handle")
         if pane and _frontend(wave, cfg, local).alive(pane):
+            if if_closed:
+                return None
             raise WavedevError(f"chat {chat.id} is already open")
+        if local.get("adopted") and not _started(wave, chat.id):
+            prompt = _render_role_prompt(wave, cfg, None, chat.id, chat.role, chat.cwd, chat.settings)
+            harness = load_adapter("harness", record["harness"], cfg, wave)
+            if _launch(chat, cfg, harness, "resume", prompt) is None:
+                return f"wavedev open {chat.id}"
+            events.set_handle(wave, chat.id, adopted=False)
+            record.update(status="working", question=None, ended=None)
+            store.write_json(_path(wave, chat.id), record)
+            return chat.id
         # A manually launched chat may never have started; preserve its initial prompt.
         if local.get("manual") == cfg["frontend"]:
             return f"wavedev open {chat.id}"
@@ -469,26 +617,32 @@ def open_argv(wave, target):
         chat, cfg, record = _current(wave, target)
         local = _local(wave, chat.id)
         pane = local.get("handle")
-        if pane and _frontend(wave, cfg, local).alive(pane):
+        pid = os.getpid()
+        name = cfg["frontend"]
+        frontend = _frontend(wave, cfg, local)
+        if pane and frontend.alive(pane) and not (
+            name != "none" and hasattr(frontend, "same_pane") and frontend.same_pane(pane, os.environ)
+        ):
             raise WavedevError(f"chat {chat.id} is already open")
         directory = store.wavedev_dir(wave)
-        if any(e["chat"] == chat.id and e["name"] == "chat.started"
-               for e in store.read_jsonl(directory / "events.jsonl")):
+        started = _started(wave, chat.id)
+        if started or local.get("adopted"):
+            prompt = None
+            if not started:
+                prompt = _render_role_prompt(wave, cfg, None, chat.id, chat.role, chat.cwd, chat.settings)
             harness = load_adapter("harness", record["harness"], cfg, wave)
-            script = _script(chat, harness.launch(chat, "resume", None))[1]
+            script = _script(chat, harness.launch(chat, "resume", prompt))[1]
         else:
             script = str(directory / "local/run" / f"{chat.id}.sh")
             if not Path(script).is_file():
                 raise WavedevError(f"missing start script: {script}")
-        pid = os.getpid()
-        name = cfg["frontend"]
         pane = _frontend(wave, cfg).own_handle(os.environ, pid)
         if not pane:
             name = "none"
             pane = load_builtin("frontend", "none").own_handle(os.environ, pid)
             if not pane:
                 raise WavedevError("cannot identify this terminal process")
-        events.set_handle(wave, chat.id, handle=pane, frontend=name)
+        events.set_handle(wave, chat.id, handle=pane, frontend=name, adopted=False)
         record.update(ended=None, status="working", question=None)
         store.write_json(_path(wave, chat.id), record)
     return ["/bin/sh", script, *(["pid"] if name == "none" else [])]
@@ -705,7 +859,10 @@ def hook(harness: str, native: str, stdin_text: str, env: Mapping) -> None:
                 entry = None
                 if event["name"] == "plan.approved" and chat.phase == "plan":
                     entry = events._impl_entry(wave, chat.guide, cfg)
-                    respawn = chat.cwd != git.workdir(wave, entry, cfg) or chat.profile != cfg["roles"]["impl"]
+                    impl_profile, impl_settings = config.resolve_role_chat(cfg, "impl")
+                    respawn = (chat.cwd != git.workdir(wave, entry, cfg) or chat.profile != impl_profile
+                               or record["model"] != impl_settings["model"]
+                               or record["harness"] != impl_settings["harness"])
                     chat.phase = "impl"
                 events._record(wave, event["name"], record["guide"], cid, event["data"], impl_entry=entry)
                 if respawn and entry:

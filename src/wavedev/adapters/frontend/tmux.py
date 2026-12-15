@@ -1,15 +1,17 @@
+import os
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from uuid import uuid4
 
 from wavedev.core import WavedevError
 
 NAME = "tmux"
-CAPS = {"type", "respawn", "status", "layout"}
+CAPS = {"type", "respawn", "status", "layout", "focus"}
 
 
-def _run(*args, text=None, check=True):
-    result = subprocess.run(["tmux", *args], input=text, text=True, capture_output=True)
+def _run(*args, text=None, check=True, env=None):
+    result = subprocess.run(["tmux", *args], input=text, text=True, capture_output=True, env=env)
     if check and result.returncode:
         raise WavedevError(f"tmux {args[0]}: {result.stderr.strip()}")
     return result
@@ -41,9 +43,24 @@ def open(session: str, chat_id: str, label: str, argv: list[str], cwd: Path) -> 
     return _stamp(pane)
 
 
+def same_pane(handle: str, env: Mapping) -> bool:
+    return bool(env.get("TMUX") and env.get("TMUX_PANE") and env["TMUX_PANE"] == handle.partition(":")[0])
+
+
 def own_handle(env, pid):
     pane = env.get("TMUX_PANE")
     return _stamp(pane) if pane and env.get("TMUX") else None
+
+
+def current_session(env: Mapping) -> str | None:
+    if not env.get("TMUX") or not env.get("TMUX_PANE"):
+        return None
+    result = _run(
+        "display-message", "-p", "-t", env["TMUX_PANE"], "#{session_name}", check=False, env=os.environ | dict(env)
+    )
+    if result.returncode:
+        return None
+    return result.stdout.strip() or None
 
 
 def _stamp(pane):
@@ -77,6 +94,14 @@ def capture(handle: str, lines: int) -> str:
     # -S -N returns N scrollback lines plus the whole visible pane; keep only the last N.
     output = _run("capture-pane", "-p", "-J", "-S", f"-{lines}", "-t", _pane(handle)).stdout
     return "\n".join(output.rstrip().splitlines()[-lines:])
+
+
+def focus(handle: str) -> None:
+    pane = _pane(handle)
+    _run("select-window", "-t", pane)
+    _run("select-pane", "-t", pane)
+    if os.environ.get("TMUX"):
+        _run("switch-client", "-t", pane, check=False)
 
 
 def layout(mode: str, handles: list[str]) -> None:

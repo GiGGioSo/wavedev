@@ -59,11 +59,19 @@ def test_harness_contract(name, chat):
 def test_frontend_contract(name):
     adapter = frontend(name)
     assert adapter.NAME == name
-    assert adapter.CAPS <= {"type", "respawn", "status", "layout"}
-    required = {"open", "alive", "capture", "close", "own_handle"}
-    for cap, functions in {"type": {"type_text", "keys"}, "respawn": {"respawn"}, "status": {"status"}}.items():
+    assert adapter.CAPS <= {"type", "respawn", "status", "layout", "focus"}
+    required = {"open", "alive", "capture", "close", "own_handle", "same_pane", "current_session"}
+    for cap, functions in {
+        "type": {"type_text", "keys"},
+        "respawn": {"respawn"},
+        "status": {"status"},
+        "layout": {"layout"},
+        "focus": {"focus"},
+    }.items():
         if cap in adapter.CAPS:
             required |= functions
     assert all(callable(getattr(adapter, fn, None)) for fn in required)
     # Outside any pane of this frontend, a process owns no handle.
     assert adapter.own_handle({}, 0) is None or name == "none"
+    assert not adapter.same_pane("unknown", {})
+    assert adapter.current_session({}) is None

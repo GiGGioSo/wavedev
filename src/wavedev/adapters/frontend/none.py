@@ -1,8 +1,8 @@
 import os
 import signal
-import subprocess
 
 from wavedev.core import WavedevError
+from wavedev.core.chats import _pid_start
 
 NAME = "none"
 CAPS = set()
@@ -12,17 +12,17 @@ def open(session, chat_id, label, argv, cwd):
     return None
 
 
-def _start(pid):
-    if pid < 1:
-        return None
-    result = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], text=True, capture_output=True,
-                            env=os.environ | {"LC_ALL": "C", "TZ": "UTC"})
-    return result.stdout.strip() if result.returncode == 0 else None
+def same_pane(handle, env) -> bool:
+    return False
 
 
 def own_handle(env, pid):
-    start = _start(pid)
+    start = _pid_start(pid)
     return f"pid:{pid}:{start}" if start else None
+
+
+def current_session(env) -> None:
+    return None
 
 
 def _pid(handle):
@@ -31,7 +31,7 @@ def _pid(handle):
     if prefix != "pid" or not number.isascii() or not number.isdecimal() or int(number) < 1:
         raise WavedevError(f"invalid process handle: {handle}")
     pid = int(number)
-    return pid if start and _start(pid) == start else None
+    return pid if start and _pid_start(pid) == start else None
 
 
 def alive(handle):

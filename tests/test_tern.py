@@ -41,6 +41,11 @@ def test_adoption_rejects_selectors_and_replaced_daemons(tmp_path):
     socket = tmp_path / "daemon.sock"
     socket.touch()
     handle = json.dumps(["3", tern._socket_stamp(socket), str(socket)])
+    assert tern.same_pane(handle, {"TERN_PANE": "3", "TERN_PANE_SOCKET": str(socket)})
+    assert not tern.same_pane(handle, {"TERN_PANE": "3", "TERN_PANE_SOCKET": "different"})
+    launched = json.dumps(["3", "token", None])
+    assert tern.same_pane(launched, {"TERN_PANE": "3", "WAVEDEV_TERN_BLOCK": "token"})
+    assert not tern.same_pane(launched, {"TERN_PANE": "3", "WAVEDEV_TERN_BLOCK": "other"})
     socket.rename(tmp_path / "old.sock")
     socket.touch()
     assert not tern.alive(handle)
@@ -54,16 +59,18 @@ def test_layout(session, tmp_path):
 
     def tabs():
         sessions = json.loads(subprocess.check_output(["tern", "ls", "--json"]))["sessions"]
-        current = next(item for item in sessions if item["name"] == session)
-        return [{str(block["id"]) for block in tab["blocks"]} for tab in current["tabs"]]
+        return next(item["tabs"] for item in sessions if item["name"] == session)
 
     for mode in ("tiled", "side", "stack"):
         tern.layout(mode, handles)
-        assert tabs() == [ids]
+        assert [{str(block["id"]) for block in tab["blocks"]} for tab in tabs()] == [ids]
+    tern.focus(handles[1])
+    focused = [str(block["id"]) for block in tabs()[0]["blocks"] if block["focused"]]
+    assert focused == [json.loads(handles[1])[0]]
     # The first listed block also leaves a shared tab.
     tern.layout("tabs", handles[1:] + handles[:1])
     separate = tabs()
-    assert len(separate) == 3 and all(len(tab) == 1 for tab in separate)
+    assert len(separate) == 3 and all(len(tab["blocks"]) == 1 for tab in separate)
     assert all(tern.alive(handle) for handle in handles)
 
 
@@ -76,6 +83,7 @@ echo EOF; exec cat'''
     _screen(pane, "ready")
     block, socket, token = (tmp_path / "identity").read_text().splitlines()
     env = {"TERN_PANE": block, "TERN_PANE_SOCKET": socket}
+    assert tern.current_session(env) == session
     assert tern.own_handle(env | {"WAVEDEV_TERN_BLOCK": token}, 0) == pane
     adopted = tern.own_handle(env, 0)
     assert adopted and tern.alive(adopted)
@@ -99,3 +107,5 @@ echo EOF; exec cat'''
         tern.type_text(pane, "stale")
     tern.close(new)
     assert not tern.alive(new) and tern.alive(other)
+    with pytest.raises(WavedevError):
+        tern.focus(new)

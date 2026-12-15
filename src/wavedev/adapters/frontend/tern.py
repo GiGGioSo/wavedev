@@ -8,7 +8,7 @@ from uuid import uuid4
 from wavedev.core import WavedevError
 
 NAME = "tern"
-CAPS = {"type", "respawn", "layout"}
+CAPS = {"type", "respawn", "layout", "focus"}
 _MARKER = "env WAVEDEV_TERN_BLOCK="
 
 
@@ -108,6 +108,11 @@ def capture(handle: str, lines: int) -> str:
     return "\n".join(text.rstrip("\n").splitlines()[-lines:]) if lines > 0 else ""
 
 
+def focus(handle: str) -> None:
+    pane, _, _, _, env = _owned(handle)
+    _run("focus", pane, env=env)
+
+
 def layout(mode: str, handles: list[str]) -> None:
     if mode == "tabs":
         for handle in handles:
@@ -131,19 +136,41 @@ def close(handle: str) -> None:
     _run("close", pane, env=env)
 
 
-def own_handle(env: Mapping, pid: int) -> str | None:
+def same_pane(handle: str, env: Mapping) -> bool:
+    try:
+        pane, token, socket = json.loads(handle)
+    except (ValueError, TypeError):
+        return False
+    return env.get("TERN_PANE") == pane and (
+        env.get("TERN_PANE_SOCKET") == socket if socket else env.get("WAVEDEV_TERN_BLOCK") == token
+    )
+
+
+def _candidates(env):
     pane = env.get("TERN_PANE", "")
     if not pane.isascii() or not pane.isdigit():
-        return None
+        return
     if token := env.get("WAVEDEV_TERN_BLOCK"):
-        handle = json.dumps([pane, token, None])
-        if alive(handle):
-            return handle
+        yield json.dumps([pane, token, None])
     if socket := env.get("TERN_PANE_SOCKET"):
         try:
-            handle = json.dumps([pane, _socket_stamp(socket), socket])
+            yield json.dumps([pane, _socket_stamp(socket), socket])
         except FileNotFoundError:
-            return None
-        if alive(handle):
-            return handle
-    return None
+            return
+
+
+def own_handle(env: Mapping, pid: int) -> str | None:
+    return next((handle for handle in _candidates(env) if alive(handle)), None)
+
+
+def current_session(env: Mapping) -> str | None:
+    handle = next(_candidates(env), None)
+    if not handle:
+        return None
+    try:
+        found = _lookup(handle)
+    except (WavedevError, FileNotFoundError):
+        return None
+    if not found or not found[3]["live"] or found[3]["exited"] is not None:
+        return None
+    return found[1].get("name") or None

@@ -1,7 +1,7 @@
 import pytest
 
-from wavedev.core import WavedevError
-from wavedev.core.config import resolve
+from wavedev.core import WavedevError, guides
+from wavedev.core.config import describe, format_summary, resolve, resolve_role_chat
 
 
 def put(path, text):
@@ -111,3 +111,49 @@ def test_invalid_config_names_file(tmp_path):
     with pytest.raises(WavedevError) as error:
         resolve(tmp_path / "wave", env={}, home=tmp_path)
     assert str(path) in str(error.value)
+
+
+def test_role_chat_overrides_leave_shared_chat_intact():
+    override = {"model": "other:high", "harness": "local"}
+    cfg = {"roles": {"impl": "shared", "plan": "shared"}, "role_overrides": {"impl": override},
+           "chats": {"shared": {"model": "base:low", "harness": "remote", "args": ["extra"]}}}
+    assert resolve_role_chat(cfg, "impl") == ("shared", {"model": "other:high", "harness": "local", "args": ["extra"]})
+    override["model"] = ":medium"
+    assert resolve_role_chat(cfg, "impl")[1]["model"] == "base:medium"
+    assert resolve_role_chat(cfg, "plan")[1] == {"model": "base:low", "harness": "remote", "args": ["extra"]}
+
+
+@pytest.mark.parametrize(("override", "error"), [
+    ({"model": ":"}, "cannot be empty"), ({"model": ":high"}, "no base model"), ("broken", "must be a table"),
+])
+def test_invalid_role_override(override, error):
+    cfg = {"roles": {"impl": "local"}, "chats": {"local": {}}, "role_overrides": {"impl": override}}
+    with pytest.raises(WavedevError, match=error):
+        resolve_role_chat(cfg, "impl")
+
+
+def test_describe_includes_effective_profiles_and_separates_guide_overrides(wave):
+    put(wave / "wavedev.toml", """
+[roles]
+review = "special"
+[chats.special]
+model = "small"
+harness = "local"
+[profiles.quick]
+plan = false
+roles.impl = "cheap"
+""")
+    put(wave / "01_task.md", "---\nprofile: quick\n---\n")
+    guides.set_setting(wave, "1", "roles.review.model", ":low", None)
+    info = describe(wave, "1")
+    assert info["guide"] == "01" and info["profile"] == "quick"
+    assert info["roles"]["review"] == dict(chat="special", harness="local", model="small:low", overridden=True)
+    quick = info["profiles"]["quick"]
+    assert quick["roles"]["review"] == dict(chat="special", harness="local", model="small")
+    assert quick["roles"]["impl"]["chat"] == "cheap"
+    assert quick["plan"] is False
+    summary = format_summary(info)
+    for text in ("Roles:", "Guide overrides:", "Profiles:", "Chats:", "small:low", "quick: plan=False",
+                 "review=special(harness=local model=small)"):
+        assert text in summary
+    assert "Guide overrides:" not in format_summary(describe(wave))

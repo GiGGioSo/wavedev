@@ -124,3 +124,17 @@ def test_dropped_worker_cannot_report_or_finish(wave):
     with pytest.raises(WavedevError):
         tools.call(wave, "done", {}, worker)
     assert guides.load_state(wave, "01")["phase"] == "impl"
+
+
+def test_start_tool_model_and_harness_apply_to_plan_and_impl_and_echo_launch(wave):
+    (wave / "01_feature.md").touch()
+    out = tools.call(wave, "start", {
+        "guides": ["01"], "model": "sol:medium", "harness": "fake",
+        "overrides": {"roles.impl.model": "sol:low"},
+    }, None)
+    assert out == "01-a (plan: harness=fake model=sol:medium)"
+    assert chats.read(wave, "01-a")["model"] == "sol:medium"
+    assert guides.load_state(wave, "01")["overrides"]["role_overrides"] == {
+        "plan": {"harness": "fake", "model": "sol:medium"},
+        "impl": {"harness": "fake", "model": "sol:low"},
+    }

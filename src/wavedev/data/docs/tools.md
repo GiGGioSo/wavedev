@@ -1,0 +1,81 @@
+# Chat tools by role
+
+Use the attached tools for your role to coordinate a wave, finish a guide or submit review findings.
+
+## Planner and manager: inspect
+
+Both coordination roles have the following tools. Use the attached tool schemas for argument names;
+CLI flags are not tool arguments. In omp the read-only `ask` tool is called `wavedev_ask`.
+
+- `docs`: list bundled pages, read a page or search sections before guessing behavior.
+- `config`: inspect merged wave settings, optionally for a guide. Check resolved role models before launch.
+- `status`: show progress and waiting chats; `all` includes additional state.
+- `events`: read recent events, or page forward with `since` and `limit`.
+- `peek`: inspect a target screen. `question`: read its pending question or screen.
+- `ask`: pass a `target` and `question` to a read-only fork; the live chat is untouched.
+
+## Planner and manager: launch and configure
+
+`manager` brings up the manager chat. `start` takes a list of guide IDs in `guides`.
+Optional `profile`, `plan` and `isolation` select a wave profile, planning mode and working tree.
+When `plan` is true, `start` launches `roles.plan` first and switches to `roles.impl` on approval.
+Pass `model` and/or `harness` to override both `plan` and `impl`, or `overrides` for role-specific keys. For example:
+
+```json
+{
+  "guides": ["01", "02"],
+  "model": "openai-codex/gpt-6.2-sol:medium",
+  "harness": "omp",
+  "overrides": {"roles.plan.model": "anthropic/claude-opus-5-5:high"}
+}
+```
+
+`set` takes `guide`, `key` and a string `value`. Allowed keys are `plan`, `code_changes`,
+`isolation`, `profile`, `commit.instruct`, `roles.<role>`, `roles.<role>.model` and
+`roles.<role>.harness`. The role must be `plan`, `impl`, `review` or `ask`.
+Use a named chat for `roles.<role>`, `:medium` to change only model effort,
+or an empty string to clear a role override. See the `profiles` page for examples.
+
+## Planner and manager: send versus impl
+
+`send` takes a target and exactly one of `text`, `findings` (review ID) or `guide_update: true`.
+Use it to answer a normal question, relay a saved review section or refresh a behind worker.
+It refuses pending plans and permissions. Do not send text pretending to approve them.
+Use `impl` with the guide ID only after the user approves the plan.
+Have the user respond to a permission request in the worker's terminal.
+
+## Planner and manager: coordinate
+
+- `layout`: arrange live chats as `tabs`, `side`, `stack` or `tiled`.
+- `prune`: close selected chats, or idle and done workers. `reopen`: resume a closed target.
+- `record_change`: record a guide or index edit with kind, guides and reason (`why`).
+  Use `changes` to inspect history and `why` to supply a missing reason.
+- `commit_propose`, `commit`, `commits`: inspect paths, commit selected paths or adjust claims.
+- `review`: start a review of done guides. `route: "each"` routes guide sections to workers;
+  the default is `none`. Send a saved section later with `send` and `findings`.
+- `when`: schedule one wavedev command via `run`. Inspect `triggers` or use `cancel_trigger` by ID.
+  Shell triggers are not chat tools.
+
+## Workers: report and done
+
+The `plan` and `impl` roles have only `report` and `done` as wavedev tools.
+Implement the approved guide, run relevant checks and submit `report` with a `text` argument.
+Use exactly these two headings, in order, with nonempty bodies and no preamble:
+
+```markdown
+## Summary
+Added input validation and documented rejected values.
+
+## Checks
+Ran the validation tests; all passed.
+```
+
+Then call `done` without arguments. Only the current worker can complete an active guide in `impl`.
+Address any missing report, dirty edits or missing work reported by the checks and call `done` again.
+Ending a turn does not mark a guide done.
+
+## Reviewers: findings
+
+The review role has only `findings`. Submit `text` with exactly one `## NN` section per reviewed
+guide and a `## unrelated` section. Use a top-level bullet per finding and leave empty sections
+when there are no issues. Only guide sections route to workers. Resubmit if the findings change.

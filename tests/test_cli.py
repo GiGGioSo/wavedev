@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from wavedev import cli
-from wavedev.core import guides, store
+from wavedev.core import chats, guides, store
 from wavedev.core import wave as wave_mod
 
 
@@ -75,10 +75,63 @@ def test_plan_creates_wave_pointer_and_planner(wave, fake_frontend, monkeypatch)
     assert (repo / ".git/wavedev").read_text().strip() == str(fresh)
     assert tomllib.loads((fresh / ".wavedev/config.toml").read_text()) == {
         "session": "custom-{wave}", "profile": "default"}
-    pane, = fake_frontend()["panes"].values()
-    assert (pane["session"], pane["chat"]) == ("custom-fresh", "planner")
+    frontend = fake_frontend()
+    assert [(p["session"], p["chat"]) for p in frontend["panes"].values()] == [
+        ("custom-fresh", "planner"), ("custom-fresh", "manager")]
+    assert frontend["panes"][frontend["focused"][-1]]["chat"] == "planner"
+    assert record["manager"] == "manager"
     assert cli.main(["manager"]) == 0
     assert store.read_json(fresh / ".wavedev/wave.json")["manager"] == "manager"
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_plan_can_skip_manager(wave, fake_frontend, flag):
+    if not flag:
+        (wave / "wavedev.toml").write_text("auto_manager = false\n")
+    assert cli.main(["plan", str(wave), *(["--no-manager"] if flag else [])]) == 0
+    assert [p["chat"] for p in fake_frontend()["panes"].values()] == ["planner"]
+    assert store.read_json(wave / ".wavedev/wave.json")["manager"] is None
+
+
+def test_enter_restores_only_closed_manager(wave, fake_frontend):
+    assert cli.main(["plan", str(wave)]) == 0
+    planner = chats.handle(wave, "planner")
+    manager = chats.handle(wave, "manager")
+    chats.prune(wave, ["manager"], by=None)
+    for _ in range(2):
+        assert cli.main(["enter", "--wave", str(wave)]) == 0
+    assert chats.handle(wave, "planner") == planner
+    assert chats.handle(wave, "manager") != manager
+    panes = fake_frontend()["panes"]
+    assert [p["chat"] for p in panes.values() if p["alive"]] == ["planner", "manager"]
+
+
+def test_handoff_hidden_and_restricted(wave, monkeypatch, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--help"])
+    assert exc.value.code == 0 and "_handoff" not in capsys.readouterr().out
+    args = ["_handoff", "--wave", str(wave), "--pid", "0"]
+    assert cli.main(args) == 1
+    assert "handoff pid" in capsys.readouterr().err
+    monkeypatch.setenv("WAVEDEV_CHAT", "planner")
+    assert cli.main(args) == 1
+    assert "handoff cannot run from a managed chat" in capsys.readouterr().err
+
+
+def test_worker_cannot_start_wave_or_impersonate_mcp_caller(wave, monkeypatch, capsys):
+    (wave / "01_task.md").touch()
+    worker, = chats.start_guides(wave, ["1"], by=None)
+    monkeypatch.setenv("WAVEDEV_CHAT", worker)
+    monkeypatch.setenv("WAVEDEV_WAVE", str(wave))
+    for command in ("plan", "up"):
+        assert cli.main([command, str(wave)]) == 1
+        assert "managed chat" in capsys.readouterr().err
+    assert not store.read_json(wave / ".wavedev/wave.json")["planner"]
+    assert cli.main(["mcp", "--wave", str(wave), "--chat", "planner"]) == 1
+    assert "mcp caller identity mismatch" in capsys.readouterr().err
+    monkeypatch.setenv("WAVEDEV_WAVE", str(wave.parent))
+    assert cli.main(["mcp", "--wave", str(wave), "--chat", worker]) == 1
+    assert "mcp caller identity mismatch" in capsys.readouterr().err
 
 
 def test_plan_and_use_waves_dir(wave, monkeypatch, capsys):
@@ -194,6 +247,43 @@ def test_cli_worker_lifecycle(wave, fake_frontend, capsys):
     assert run("reopen", worker) == 1
 
 
+def test_start_overrides_and_resolved_config(wave, capsys):
+    (wave / "01_task.md").touch()
+    prefix = ["--wave", str(wave)]
+    model = "openai-codex/gpt-6.2-sol:medium"
+    args = [*prefix, "start", "01", "--impl-model", model, "--impl-harness", "fake", "--set", "commit.instruct=false"]
+    for bad in ("missing-equals", "unknown=value"):
+        assert cli.main([*args, "--set", bad]) == 1
+        state = guides.load_state(wave, "01")
+        assert state["overrides"] == {} and state["chats"] == []
+    assert cli.main(args) == 0
+    state = guides.load_state(wave, "01")
+    assert state["phase"] == "plan" and state["chats"] == ["01-a"]
+    assert state["overrides"] == {"role_overrides": {"impl": {"model": model, "harness": "fake"}},
+                                  "commit": {"instruct": False}}
+    capsys.readouterr()
+    assert cli.main([*prefix, "config"]) == 0
+    summary = capsys.readouterr().out
+    assert "Profiles:" in summary and "Roles:" in summary and model not in summary
+    assert cli.main([*prefix, "config", "01", "--json"]) == 0
+    info = json.loads(capsys.readouterr().out)
+    assert info["guide"] == "01" and not info["commit"]["instruct"]
+    assert info["roles"]["impl"] == {"chat": "default", "model": model, "harness": "fake", "overridden": True}
+
+
+def test_docs_and_settings_help_without_wave(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["docs"]) == 0
+    assert "profiles — " in capsys.readouterr().out
+    assert cli.main(["docs", "profiles"]) == 0
+    assert "roles.impl.model" in capsys.readouterr().out
+    assert cli.main(["docs", "search", "roles.impl.model", "--json"]) == 0
+    assert any(hit["page"] == "profiles" for hit in json.loads(capsys.readouterr().out))
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["set", "--help"])
+    assert exc.value.code == 0 and "roles.<role>.model" in capsys.readouterr().out
+
+
 def test_status_catches_drift_and_why_resolves_it(wave, capsys):
     def run(*args):
         assert cli.main(["--wave", str(wave), *args]) == 0
@@ -286,6 +376,8 @@ def test_doctor_reports_missing_binaries_and_codex_hook_trust(tmp_path, monkeypa
 def test_trigger_cli_preserves_child_arguments_and_refuses_chat_shell(wave, monkeypatch, capsys):
     (wave / "01_task.md").touch()
     prefix = ["--wave", str(wave)]
+    assert cli.main([*prefix, "when", "01", "done", "--", "_handoff", "--pid", "42"]) == 1
+    assert "internal commands" in capsys.readouterr().err
     assert cli.main([*prefix, "when", "01", "done", "--", "review", "01", "--route", "each"]) == 0
     trigger = json.loads(capsys.readouterr().out)
     assert trigger["run"] == ["review", "01", "--route", "each"]

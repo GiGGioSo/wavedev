@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from . import WavedevError, chats, events, git, guides, history, reviews, store, triggers
+from . import WavedevError, chats, config, docs, events, git, guides, history, reviews, store, triggers
 from . import wave as waves
 
 _STRING = {"type": "string"}
@@ -10,6 +10,11 @@ _COUNT = {"type": "integer", "minimum": 0}
 # Required arguments, then optional ones. The same definitions validate calls.
 _TOOLS = {
     "status": ("Show wave and guide status.", {}, {"all": {"type": "boolean"}}),
+    "config": ("Show resolved config, profiles, chats, and effective roles for the wave or a guide.",
+               {}, {"guide": _STRING}),
+    "docs": ("Read bundled wavedev reference docs (list pages, read a page, or search sections).",
+             {}, {"page": _STRING, "query": _STRING, "limit": _COUNT}),
+    "manager": ("Start the wave's manager chat if not already registered.", {}, {}),
     "peek": ("Read the last lines of a chat screen.", {"target": _STRING}, {"lines": _COUNT}),
     "events": ("Read recent events, or page forward after a sequence number.", {}, {"since": _COUNT, "limit": _COUNT}),
     "question": ("Read the current question or screen for a chat.", {"target": _STRING}, {}),
@@ -22,9 +27,15 @@ _TOOLS = {
                       {"question": _STRING, "split_from": _STRING, "merged_into": _STRING}),
     "why": ("Set the reason for a recorded change.", {"change": _STRING, "text": _STRING}, {}),
     "changes": ("List recorded changes, optionally for one guide.", {}, {"guide": _STRING}),
-    "set": ("Override a guide setting.", {"guide": _STRING, "key": _STRING, "value": _STRING}, {}),
+    "set": (f"Override a guide setting ({guides.ALLOWED_SETTINGS_TEXT}).",
+            {"guide": _STRING, "key": _STRING, "value": _STRING}, {}),
     "layout": ("Arrange live chats in tabs, side, stack or tiled mode.", {"mode": _STRING}, {"chats": _STRINGS}),
-    "start": ("Start workers for the specified guides.", {"guides": _STRINGS}, {}),
+    "start": ("Start workers for the specified guides. When plan=true, starts in the plan role first "
+              "(switching to impl on approval). Pass model/harness to override both plan and impl, "
+              "or overrides for specific roles (roles.plan.model, roles.impl.model).",
+              {"guides": _STRINGS}, {"profile": _STRING, "plan": {"type": "boolean"}, "isolation": _STRING,
+                                     "model": _STRING, "harness": _STRING,
+                                     "overrides": {"type": "object", "additionalProperties": _STRING}}),
     "impl": ("Approve a guide's plan and enter implementation.", {"guide": _STRING}, {}),
     "review": ("Review completed guides.", {"guides": _STRINGS}, {"route": _STRING}),
     "when": ("Run a wavedev command once a guide condition matches.",
@@ -73,6 +84,8 @@ def _validate(name, args):
         kind = fields[key]["type"]
         if kind == "array":
             valid = isinstance(value, list) and value and all(isinstance(v, str) for v in value)
+        elif kind == "object":
+            valid = isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
         elif kind == "integer":
             valid = type(value) is int and value >= 0
         elif kind == "boolean":
@@ -143,6 +156,19 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
             with store.lock(wave):
                 history.snapshot(wave)
                 return waves.status_text(wave, args.get("all", False))
+        case "config":
+            return config.format_summary(config.describe(wave, args.get("guide")))
+        case "docs":
+            if "page" in args and "query" in args:
+                raise WavedevError("docs accepts either page or query, not both")
+            if "page" in args:
+                return docs.read_page(args["page"])["content"]
+            if "query" in args:
+                return docs.format_search(docs.search(args["query"].split(), limit=args.get("limit", 20)))
+            return docs.format_index()
+        case "manager":
+            cid = chats.ensure_manager(wave)
+            return chats.launch_hint(wave, cid) if cid else "manager already registered"
         case "peek":
             return chats.peek(wave, args["target"], args.get("lines", 40))
         case "events":
@@ -182,7 +208,24 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
         case "layout":
             return "\n".join(chats.layout(wave, args["mode"], args.get("chats")))
         case "start":
-            return "\n".join(chats.launch_hint(wave, cid) for cid in chats.start_guides(wave, args["guides"], caller))
+            overrides = {}
+            if "profile" in args:
+                overrides["profile"] = args["profile"]
+            if "plan" in args:
+                overrides["plan"] = "true" if args["plan"] else "false"
+            if "isolation" in args:
+                overrides["isolation"] = args["isolation"]
+            if "harness" in args:
+                overrides["roles.plan.harness"] = overrides["roles.impl.harness"] = args["harness"]
+            if "model" in args:
+                overrides["roles.plan.model"] = overrides["roles.impl.model"] = args["model"]
+            overrides.update(args.get("overrides", {}))
+            cids = chats.start_guides(wave, args["guides"], caller, overrides=overrides or None)
+            lines = []
+            for cid in cids:
+                rec = chats.read(wave, cid)
+                lines.append(f"{chats.launch_hint(wave, cid)} ({rec['role']}: harness={rec['harness']} model={rec['model']})")
+            return "\n".join(lines)
         case "impl":
             chats.impl(wave, args["guide"], caller)
             return args["guide"]

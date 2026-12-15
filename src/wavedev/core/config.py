@@ -108,3 +108,101 @@ def resolve(wave: Path, guide_meta: dict | None = None, overrides: dict | None =
             layer = _merge(profile, layer)
         config = _merge(config, {k: v for k, v in layer.items() if k not in definitions})
     return config | definitions
+
+
+def resolve_role_chat(cfg: dict, role: str) -> tuple[str, dict]:
+    profile = cfg["roles"].get(role)
+    if profile not in cfg["chats"]:
+        raise WavedevError(f"unknown chat profile: {profile}")
+    settings = dict(cfg["chats"][profile])
+    override = (cfg.get("role_overrides") or {}).get(role) or {}
+    if not isinstance(override, dict):
+        raise WavedevError(f"role_overrides.{role} must be a table")
+    if override.get("harness"):
+        settings["harness"] = override["harness"]
+    model = override.get("model")
+    if model:
+        if model.startswith(":"):
+            effort = model[1:]
+            if not effort:
+                raise WavedevError("effort override cannot be empty")
+            base = str(settings.get("model", "")).partition(":")[0]
+            if not base:
+                raise WavedevError(f"cannot apply effort {model!r}: role {role} has no base model")
+            model = f"{base}:{effort}"
+        settings["model"] = model
+    return profile, settings
+
+
+_PROFILE_FLAGS = {"plan": True, "isolation": "none", "code_changes": True, "auto_manager": True}
+
+
+def _describe_roles(cfg, overrides=None):
+    roles = {}
+    for role in ("planner", "manager", "plan", "impl", "review", "ask"):
+        try:
+            profile, settings = resolve_role_chat(cfg, role)
+            changed = bool((cfg.get("role_overrides") or {}).get(role)
+                           or overrides and (overrides.get("roles") or {}).get(role))
+        except WavedevError:
+            profile, settings, changed = cfg["roles"].get(role), {}, False
+        roles[role] = {"chat": profile, "harness": settings.get("harness"), "model": settings.get("model")}
+        if overrides is not None:
+            roles[role]["overridden"] = changed
+    return roles
+
+
+def describe(wave: Path, gid: str | None = None) -> dict:
+    from . import guides, store
+
+    record = store.read_json(store.wavedev_dir(wave) / "wave.json") or {}
+    if gid is not None:
+        guide = guides.lookup(wave, gid)
+        gid = guide.id
+        overrides = guides.load_state(wave, gid)["overrides"]
+        cfg = resolve(wave, guide.meta, overrides)
+    else:
+        overrides = {}
+        cfg = resolve(wave)
+
+    profiles = {}
+    for name in sorted(cfg["profiles"]):
+        pcfg = resolve(wave, flags={"profile": name})
+        profiles[name] = {key: pcfg[key] for key in _PROFILE_FLAGS}
+        profiles[name]["roles"] = _describe_roles(pcfg)
+    return {
+        "wave": record.get("id", wave.name), "wave_path": str(wave.resolve()), "guide": gid,
+        "profile": cfg["profile"], "frontend": cfg["frontend"], "session": cfg["session"],
+        **{key: cfg[key] for key in _PROFILE_FLAGS},
+        "commit": {"instruct": cfg["commit"]["instruct"]}, "overrides": overrides,
+        "roles": _describe_roles(cfg, overrides), "profiles": profiles,
+        "chats": {name: {"harness": body.get("harness"), "model": body.get("model")}
+                  for name, body in sorted(cfg["chats"].items())},
+    }
+
+
+def format_summary(info: dict) -> str:
+    def chat(body):
+        return f"harness={body['harness'] or '-'} model={body['model'] or '-'}"
+
+    guide = f"  guide {info['guide']}" if info["guide"] else ""
+    lines = [
+        f"Wave {info['wave']}{guide}  {info['wave_path']}",
+        f"profile={info['profile']} frontend={info['frontend']} session={info['session']}",
+        " ".join(f"{key}={info[key]}" for key in _PROFILE_FLAGS) + f" commit.instruct={info['commit']['instruct']}",
+        "Roles:",
+    ]
+    for role, body in info["roles"].items():
+        marker = " (overridden)" if body["overridden"] else ""
+        lines.append(f"  {role}: {body['chat']} ({chat(body)}){marker}")
+    if info["overrides"]:
+        lines.append("Guide overrides:")
+        lines.extend(f"  {key}={value}" for key, value in info["overrides"].items())
+    lines.append("Profiles:")
+    for name, profile in info["profiles"].items():
+        flags = [f"{k}={profile[k]}" for k, default in _PROFILE_FLAGS.items() if profile[k] != default]
+        roles = [f"{r}={s['chat']}({chat(s)})" for r, s in profile["roles"].items()]
+        lines.append(f"  {name}: " + " ".join(flags + roles))
+    lines.append("Chats:")
+    lines.extend(f"  {name}: {chat(body)}" for name, body in info["chats"].items())
+    return "\n".join(lines)

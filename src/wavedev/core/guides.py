@@ -42,24 +42,22 @@ _SETTINGS = {
 }
 
 
-def set_setting(wave: Path, gid: str, key: str, raw: str, by: str | None) -> dict:
-    if key not in _SETTINGS:
-        raise WavedevError(f"unknown setting {key}; allowed: {', '.join(_SETTINGS)}")
-    value = config.parse_value(raw)
-    if not isinstance(value, _SETTINGS[key]):
-        raise WavedevError(f"{key} requires {_SETTINGS[key].__name__}")
-    if key == "isolation" and value not in ("none", "wave", "guide"):
-        raise WavedevError("isolation must be none, wave or guide")
+ROLE_OVERRIDE_ROLES = ("plan", "impl", "review", "ask")
+ALLOWED_SETTINGS_TEXT = ", ".join(_SETTINGS) + ", roles.<role>, roles.<role>.model, roles.<role>.harness"
 
-    with store.lock(wave):
-        guide = lookup(wave, gid)
-        if guide.status == "dropped":
-            raise WavedevError(f"guide {guide.id} is dropped")
-        state = load_state(wave, guide.id)
-        if key == "isolation" and state["isolation"] is not None:
-            raise WavedevError("cannot change isolation after implementation starts")
-        overrides = state["overrides"]
-        cfg = config.resolve(wave, guide.meta, overrides)
+
+def _prepare_setting(wave, guide, state, key, raw, by):
+    overrides = state["overrides"]
+    cfg = config.resolve(wave, guide.meta, overrides)
+    if key in _SETTINGS:
+        value = config.parse_value(raw)
+        if not isinstance(value, _SETTINGS[key]):
+            raise WavedevError(f"{key} requires {_SETTINGS[key].__name__}")
+        if key == "isolation":
+            if value not in ("none", "wave", "guide"):
+                raise WavedevError("isolation must be none, wave or guide")
+            if state["isolation"] is not None:
+                raise WavedevError("cannot change isolation after implementation starts")
         if key == "profile" and value not in cfg["profiles"]:
             raise WavedevError(f"unknown profile: {value}")
         if key == "profile" and state["isolation"] is not None:
@@ -70,12 +68,74 @@ def set_setting(wave: Path, gid: str, key: str, raw: str, by: str | None) -> dic
         for parent in parents:
             overrides = overrides.setdefault(parent, {})
             cfg = cfg[parent]
-        entry = {"ts": datetime.now(UTC).isoformat(), "key": key, "from": cfg[field],
-                 "to": value, "by": by or "user"}
+        previous = cfg[field]
         overrides[field] = value
-        state["settings_history"].append(entry)
-        save_state(wave, state)
-        return entry
+    else:
+        match = re.fullmatch(r"roles\.(\w+)(?:\.(model|harness))?", key)
+        if not match or match[1] not in ROLE_OVERRIDE_ROLES:
+            raise WavedevError(f"unknown setting {key}; allowed: {ALLOWED_SETTINGS_TEXT}")
+        role, field = match.groups()
+        value = str(raw).strip()
+        if field is None:
+            if value and value not in cfg["chats"]:
+                raise WavedevError(f"unknown chat profile: {value}")
+            previous = cfg["roles"].get(role)
+            table = overrides.setdefault("roles", {})
+            if value:
+                table[role] = value
+            else:
+                table.pop(role, None)
+                if not table:
+                    del overrides["roles"]
+        else:
+            if field == "harness" and value:
+                from . import chats
+
+                chats.load_adapter("harness", value, cfg, wave)
+            previous = config.resolve_role_chat(cfg, role)[1].get(field)
+            table = overrides.setdefault("role_overrides", {})
+            fields = table.setdefault(role, {})
+            if value:
+                fields[field] = value
+            else:
+                fields.pop(field, None)
+                if not fields:
+                    del table[role]
+                if not table:
+                    del overrides["role_overrides"]
+        after = config.resolve(wave, guide.meta, overrides)
+        profile, settings = config.resolve_role_chat(after, role)
+        value = settings.get(field) if field else profile
+
+    entry = {"ts": datetime.now(UTC).isoformat(), "key": key, "from": previous, "to": value, "by": by or "user"}
+    state["settings_history"].append(entry)
+    return entry
+
+
+def apply_overrides(wave: Path, gids: list[str], overrides: dict[str, str], by: str | None,
+                    *, require_todo=False) -> list[dict]:
+    with store.lock(wave):
+        selected = [lookup(wave, gid) for gid in gids]
+        states = {}
+        for guide in selected:
+            if guide.status == "dropped":
+                raise WavedevError(f"guide {guide.id} is dropped")
+            if guide.id not in states:
+                states[guide.id] = load_state(wave, guide.id)
+                if require_todo and (phase := states[guide.id]["phase"]) != "todo":
+                    raise WavedevError(f"guide {guide.id} already started ({phase})")
+        entries = []
+        for guide in selected:
+            for key, raw in overrides.items():
+                entries.append(_prepare_setting(wave, guide, states[guide.id], key, raw, by))
+        if entries:
+            for state in states.values():
+                save_state(wave, state)
+        return entries
+
+
+def set_setting(wave: Path, gid: str, key: str, raw: str, by: str | None) -> dict:
+    return apply_overrides(wave, [gid], {key: raw}, by)[0]
 
 
 def other_states(wave, gid):

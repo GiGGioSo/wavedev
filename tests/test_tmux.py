@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from wavedev.adapters.frontend import tmux
-from wavedev.core import WavedevError
+from wavedev.core import WavedevError, chats, events
 
 
 @pytest.fixture
@@ -54,6 +54,36 @@ def test_layout(server):
     windows = subprocess.check_output(["tmux", "list-windows", "-t", "wave", "-F", "#{window_name}"], text=True)
     assert sorted(windows.split()) == ["0", "1", "2"]
     assert all(tmux.alive(handle) for handle in handles)
+
+
+def test_current_session_and_focus(server):
+    tmux.open("wave", "first", "first", ["cat"], server)
+    script = 'printf "%s\\n" "$TMUX" "$TMUX_PANE" > identity; tmux wait-for -S ready; exec cat'
+    handle = tmux.open("wave", "second", "second", ["sh", "-c", script], server)
+    _wait("ready")
+    socket, pane = (server / "identity").read_text().splitlines()
+    assert tmux.current_session({"TMUX": socket, "TMUX_PANE": pane}) == "wave"
+    tmux.focus(handle)
+    active = subprocess.check_output(["tmux", "display-message", "-p", "-t", "wave:", "#{pane_id}"], text=True)
+    assert active.strip() == pane
+    tmux.close(handle)
+    with pytest.raises(WavedevError):
+        tmux.focus(handle)
+
+
+def test_failed_open_preserves_callers_pane_ownership(server, wave, monkeypatch):
+    monkeypatch.setenv("WAVEDEV_FRONTEND", "tmux")
+    chats.adopt(wave, ("fake", "existing"))
+    target = tmux.open("wave", "planner", "planner", ["cat"], server)
+    events.set_handle(wave, "planner", handle=target, frontend="tmux")
+    script = 'echo "$TMUX" > socket; tmux wait-for -S ready; exec cat'
+    caller = tmux.open("wave", "other", "other", ["sh", "-c", script], server)
+    _wait("ready")
+    monkeypatch.setenv("TMUX", (server / "socket").read_text().strip())
+    monkeypatch.setenv("TMUX_PANE", caller.partition(":")[0])
+    with pytest.raises(WavedevError, match="already open"):
+        chats.open_argv(wave, "planner")
+    assert tmux.alive(caller) and tmux.alive(target)
 
 
 def test_panes(server):

@@ -18,7 +18,7 @@ description: Write, customize, or debug a wavedev frontend or harness adapter. U
 Prefer the harness's interactive question/form tool (`ask`, `AskUserQuestion`, `request_user_input`) when available:
 1. **Kind & target:** Frontend (e.g. Zellij, WezTerm, Kitty, Ghostty, custom) or Harness (e.g. Cursor Agent, OpenCode, Aider, custom CLI)?
 2. **Scope:** User-wide (`~/.config/wavedev/adapters/`) or repo-local (`adapters_path`)?
-3. **Desired capabilities:** Which optional `CAPS` matter (frontend: `type`, `respawn`, `status`, `layout`; harness: `preset_session`, `ask`, `plan_mode`, `question_forms`, `plan_capture`, `mcp`)?
+3. **Desired capabilities:** Which optional `CAPS` matter (frontend: `type`, `respawn`, `status`, `layout`, `focus`; harness: `preset_session`, `ask`, `plan_mode`, `question_forms`, `plan_capture`, `mcp`)?
 
 ## 3. Inspect Built-Ins & Probe Target Live
 
@@ -36,6 +36,8 @@ Before writing code:
 
 - Keep it a single Python module using stdlib only (plus `wavedev.core` helpers like `WavedevError`, `Chat`, `Launch`, `deep_merge`).
 - **Frontends:** Guard against stale pane/window ID reuse by stamping a per-launch ownership token (see `tmux.py` `@wavedev` or `tern.py` `WAVEDEV_TERN_BLOCK`).
+  - Declare `"focus"` in `CAPS` if `focus(handle: str) -> None` can bring a pane to the foreground.
+  - Optionally identify the caller's session with `current_session(env: Mapping) -> str | None` and check its pane with `same_pane(handle: str, env: Mapping) -> bool`.
 - **Harnesses:**
   - Deep-merge `chat.settings.get("config", {})` without clobbering wavedev's own hooks/tools.
   - Wire hooks to `[*chat.hook_argv, native]` and tools to `chat.mcp_argv` (or `wavedev tool --list` / `wavedev tool <name> --json`).

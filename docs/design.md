@@ -225,7 +225,7 @@ Layers, from lowest to highest priority:
 3. `wavedev.toml` files found by walking up from the wave dir; the farthest is applied first, and the walk stops at `$HOME` or at a file with `root = true` (`root` is a walk-only marker and is stripped before merging into config)
 4. `.wavedev/config.toml`
 5. the guide's front matter
-6. per-guide runtime overrides (`guides/NN.json` `overrides`, written by `wavedev set`)
+6. per-guide runtime overrides (`guides/NN.json` `overrides`, written by `wavedev set` or `wavedev start`)
 7. `WAVEDEV_<PATH>` environment variables (`__` separates nested keys, e.g. `WAVEDEV_FRONTEND`, `WAVEDEV_COMMIT__INSTRUCT`, `WAVEDEV_PROFILES__DEFAULT__ROLES__IMPL`; values are parsed as TOML, otherwise as a string). Context variables such as `WAVEDEV_WAVE`, `WAVEDEV_CHAT` and `WAVEDEV_REPO` are not config overrides.
 8. command flags
 
@@ -233,11 +233,15 @@ Layers, from lowest to highest priority:
 1. Merge `[profiles.*]` and `[chats.*]` definitions across all layers first (dicts deep-merge; lists replace across layers, except `[[on]]` appends).
 2. Apply layers 1→8 in order: `profile = "<name>"` in any layer expands the merged `[profiles.<name>]` at that layer, *under* that layer's own explicit keys. Selecting the same profile again does not append its handlers twice.
 
+`wavedev config [guide]` shows the merged settings, available profiles and effective chat, harness and model for each role. For `plan`, `impl`, `review` or `ask`, use `wavedev set <guide> roles.<role> <chat>` to select a chat profile. `roles.<role>.model` and `roles.<role>.harness` override individual fields (stored under `role_overrides.<role>`) without changing the profile. For example, `wavedev set 03 roles.impl.model :medium` changes only effort. An empty string clears a role override.
+
 The [shipped defaults](../src/wavedev/data/defaults.toml) are:
 
 ```toml
 frontend = "tmux"               # tmux | tern | none
 session = "wave-{wave}"         # tmux/tern session name; {wave} is the wave directory name at creation
+                                # "current" reuses the caller's frontend session
+auto_manager = true             # start the manager alongside the planner on tmux and Tern
 repo = ""                       # project repo path; "" = cwd when the wave is created
 waves_dir = ""                  # base for bare names in plan, up and use; "" = cwd
                                 # explicit paths stay literal; use prefers an existing local wave
@@ -322,7 +326,7 @@ stateDiagram-v2
   - `base` is recorded
   - its worktree is created (wave/guide isolation)
   - `seen.impl_start` is recorded
-  - On plan approval, wavedev changes the worker's role to `impl`. If the working directory or chat profile changes, it relaunches the worker. An explicit `wavedev impl` forces this handoff. A different harness starts a new chat instead of resuming the old one.
+  - On plan approval, wavedev changes the worker's role to `impl`. If the working directory, chat profile, model or harness changes, it relaunches the worker. An explicit `wavedev impl` forces this handoff. A different harness starts a new chat instead of resuming the old one.
 - Sending findings, a guide update or a message to a `done` guide returns it to `impl`. A frontend with typing support resumes a closed chat to deliver the message.
 - Dropped status comes from front matter, not the stored phase:
   - `start`, `impl`, `set` and `send` refuse a dropped guide
@@ -444,7 +448,7 @@ The fork runs outside the wave lock in the target's working directory. Core stri
 
 ```python
 NAME = "tmux"
-CAPS = {"type", "layout", "status", "respawn"}
+CAPS = {"type", "layout", "status", "respawn", "focus"}
 
 def open(session, chat_id, label, argv, cwd) -> str | None: ...  # a handle; None = cannot open panes (none)
 def respawn(handle, argv, cwd) -> str: ...                      # requires "respawn"; may return a new handle (tern)
@@ -455,11 +459,13 @@ def capture(handle, lines) -> str: ...                          # peek, and the 
 def close(handle): ...
 def status(session, text): ...                                  # requires "status"
 def own_handle(env, pid) -> str | None: ...                     # which pane this process runs in
+def current_session(env) -> str | None: ...                     # caller's session name, if known, for session = "current"
+def focus(handle): ...                                          # requires "focus"; select the chat's pane and session
 def layout(mode, handles): ...                                  # requires "layout"
 def doctor() -> list[str]: ...                                  # optional; replaces the PATH check in wavedev doctor
 ```
 
-tmux supports all four capabilities above. Tern supports typing, layout and respawn. Both accept `tabs`, `side`, `stack` and `tiled` layouts.
+tmux supports all five capabilities above. Tern supports all except status. Both accept `tabs`, `side`, `stack` and `tiled` layouts.
 
 The `none` frontend opens no panes. `plan` runs the planner in the current terminal. `start`, `manager` and `review` print `wavedev open <chat>` for the user to run. `none` cannot type or capture the screen, so `send`, `peek` and the screen fallback for `question` are unavailable.
 
@@ -472,10 +478,13 @@ On any frontend, `wavedev open <chat>` runs the chat in the current terminal. It
 | Tool | planner | manager | plan/impl | review |
 |---|---|---|---|---|
 | `status`, `peek(target)`, `events`, `changes` | ✓ | ✓ | | |
+| `config(guide?)`: resolved settings and profiles; `docs`: list, read or search reference pages | ✓ | ✓ | | |
+| `manager()`: start the manager if not running | ✓ | ✓ | | |
 | `question(target)`: structured, or the screen fallback | ✓ | ✓ | | |
 | `send(target, text \| findings \| guide_update)` | ✓ | ✓ | | |
 | `ask(target, question)` | ✓ | ✓ | | |
-| `start(guides)`, `impl(guide)`, `review(guides, route?)`, `prune(chats?)`, `reopen(target)`, `layout(mode, chats?)` | ✓ | ✓ | | |
+| `start(guides, profile?, plan?, isolation?, overrides?)`, `impl(guide)`, `review(guides, route?)` | ✓ | ✓ | | |
+| `prune(chats?)`, `reopen(target)`, `layout(mode, chats?)` | ✓ | ✓ | | |
 | `record_change(kind, guides, why, question?, split_from?, merged_into?)` | ✓ | ✓ | | |
 | `why(change, text)` | ✓ | ✓ | | |
 | `set(guide, key, value)`: per-guide setting (`guides/NN.json` `overrides`), history kept | ✓ | ✓ | | |
@@ -488,12 +497,18 @@ On any frontend, `wavedev open <chat>` runs the chat in the current terminal. It
 Notes:
 - **Target resolution:** `target` accepts either a chat ID (`03-a`, `planner`, `R1`) or a guide ID (`03`, resolved to that guide's latest chat).
 - **`status` extras:** after guide rows, `status` lists missing change reasons, open reviews, and chats waiting on a question (`kind`).
-- **Guide settings:** `set` accepts `plan`, `code_changes`, `isolation`, `profile` and `commit.instruct`. After implementation starts, `set` refuses isolation changes and profile changes that would move the worktree.
+- **Guide settings:** `set` accepts `plan`, `code_changes`, `isolation`, `profile`, `commit.instruct` and the role keys in §5. `start` validates and saves settings for all selected guides before launching workers. Its `overrides` maps keys to strings, e.g. `{"roles.impl.model": ":medium"}`. After implementation starts, `set` refuses isolation changes and profile changes that would move the worktree.
 - **`prune` and `reopen`:** `prune(chats?)` closes the specified chats (or idle/done worker chats when omitted), triggering transcript export; `reopen(target)` reopens a closed chat's pane/session.
 - **Recording an amend:** the planner edits guide files with its own edit tool, then calls `record_change`. That takes a version snapshot and writes the entry. An edit without a `record_change` call shows up as drift. Guides are free-form, so only reports and findings have their shape enforced.
 - **Sending answers:** `send` dismisses a live question form with `dismiss_keys()` before typing. It refuses to answer a pending plan or permission request, even if the pane appears closed. Use `impl` to approve a plan or answer directly in the worker's terminal.
 - **Answer template:** only plain text from the planner uses `answer.md`, which labels the answer as approved by the user.
 - **User confirmation for `commit`:** the commit tool can't enforce it. The manager and planner prompts require showing `commit_propose` output and getting the user's OK first.
+
+### Session and reference commands
+
+- `wavedev enter [--no-manager]` opens or focuses the planner in the wave session and starts the manager if enabled.
+- `wavedev config [guide] [--json]` inspects the resolved wave or guide configuration (§5).
+- `wavedev docs [page | search words...] [--limit N] [--json]` lists bundled pages, reads one or searches their sections.
 
 ### Setup and maintenance commands
 
@@ -539,9 +554,10 @@ Notes:
 
 | Flow | What happens |
 |---|---|
-| New wave + planner | `wavedev plan <wave_dir> [--repo R] [--profile P] [--session S]` creates the directory if needed, initializes `.wavedev/` and the baseline snapshot, starts the planner and sets the active-wave pointer in a Git repo. `--profile` and `--session` are saved in the new wave's config. With `none`, the planner runs in this terminal. |
+| New wave + planner | `wavedev plan <wave_dir> [--repo R] [--profile P] [--session S] [--no-manager]` creates the directory if needed, initializes `.wavedev/` and the baseline snapshot, and sets the active-wave pointer in a Git repo. It saves the selected profile and frontend session, opens the planner and manager together, and focuses the planner. With `none`, only the planner runs in this terminal. |
 | Switch active wave | `wavedev use <wave_dir>`: updates `<repo-git-dir>/wavedev` so subsequent CLI commands from the repo target that wave without `--wave`. |
-| Adopt the current chat | Run `wavedev up <wave_dir> [--repo R] [--profile P] [--harness H] [--session S]` inside the chat. `--profile` selects the wave profile for the planner and saves it in the new wave's config. wavedev detects the harness session or uses the ID from `--session`, registers the planner and sets the active-wave pointer in a Git repo. Exit the chat and run `wavedev open planner` to resume it with wavedev tools. If the planner profile uses a different harness, wavedev uses the first chat profile for the adopted harness and fails if there is none. |
+| Adopt the current chat | Run `wavedev up <wave_dir> [--repo R] [--profile P] [--harness H] [--session ID] [--no-manager] [--no-handoff]` inside the chat. wavedev saves the selected profile, registers the detected or supplied harness session as planner and sets the active-wave pointer in a Git repo. If the planner profile uses a different harness, wavedev uses the first chat profile for the adopted harness and fails if there is none. |
+| Resume after adoption | Exit the original chat. An armed handoff runs `wavedev enter` automatically. Otherwise run it manually after exit, or use `wavedev open planner` with `none`. On tmux and Tern, `enter` resumes the planner with wavedev tools, starts the manager if needed and focuses the planner in the wave session. Set `auto_manager = false` or pass `--no-manager` to skip automatic manager startup. |
 | Manager | `wavedev manager`: a fresh chat seeded with the manager prompt, index and status. |
 | Workers | `start 01 03` → a `plan` chat per guide (or `impl` when the profile sets `plan = false`). The user talks to it directly. |
 | Worker question → planner | User: "help with 03" → the planner calls `question("03")`, explains, drafts. User approves → planner calls `send("03-a", answer)`. A decision becomes `record_change(amend, …, question=…)`. |

@@ -184,7 +184,7 @@ def _notify(wave, event, cfg):
             except Exception as exc:
                 local_error(wave, f"manager notice: {exc}")
         if "status" in frontend.CAPS:
-            frontend.status(cfg["session"].replace("{wave}", record["id"]), text)
+            frontend.status(chats.resolve_session_name(wave, cfg).replace("{wave}", record["id"]), text)
     except Exception as exc:
         local_error(wave, f"notice: {exc}")
 

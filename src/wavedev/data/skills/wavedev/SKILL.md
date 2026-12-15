@@ -25,17 +25,21 @@ Work from the project repo. Decide where the wave belongs before creating it:
 
 **Adopt this chat** to keep the current conversation as planner:
 
-Run `wavedev up <wave_dir> [--profile <name>]`. If the harness doesn't export
-its session ID and detection fails, look up the ID or ask the user for it.
-Retry with `--harness <h> --session <id>`. After success, tell the user:
+Run `wavedev up <wave_dir> [--profile <name>] [--session <id>] [--no-manager] [--no-handoff]`.
+If detection fails, look up the harness session ID or ask the user, then retry with
+`--harness <h> --session <id>`. To reuse the current frontend session, set
+`session = "current"` in config, not `up --session`.
 
-1. Exit this chat.
-2. Run `wavedev open planner` from the repo.
+Tell the user to exit this chat. If the frontend isn't `none` and handoff is armed,
+exiting opens the planner and manager (if enabled) and focuses the wave session.
+Otherwise tell the user to run `wavedev enter` from the repo after exiting (add
+`--no-manager` to skip the manager), or `wavedev open planner` with `frontend = "none"`.
 
 **Start fresh** for a new planner conversation:
 
-Run `wavedev plan <wave_dir> [--profile <name>]` to launch the planner in the
-configured frontend. With `frontend = "none"`, `plan` uses the current terminal.
+Run `wavedev plan <wave_dir> [--profile <name>] [--session <name|current>] [--no-manager]`.
+It opens the planner, starts the manager unless `auto_manager = false` or `--no-manager`,
+and focuses the wave session. With `frontend = "none"`, only the planner runs in this terminal.
 If the planner isn't running interactively, tell the user to run `wavedev open planner` in a terminal.
 
 ## Operate an active wave from an unmanaged chat or terminal
@@ -44,6 +48,9 @@ If the planner isn't running interactively, tell the user to run `wavedev open p
 | --- | --- |
 | `wavedev status [--all]` | Inspect guide progress, reviews, and questions. |
 | `wavedev use <wave_dir>` | Switch the repo's active wave. An existing local wave wins over `waves_dir`. |
+| `wavedev enter [--no-manager]` | Return to the wave session and focus the planner. |
+| `wavedev config [guide] [--json]` | Inspect resolved settings, profiles and roles. |
+| `wavedev docs [page \| search ...]` | List, read or search bundled reference pages. |
 | `wavedev manager` | Start a manager chat for routine operations. |
 | `wavedev reopen <target>` | Resume a closed chat through the frontend. |
 | `wavedev open <target>` | Run the chat in the current terminal. |

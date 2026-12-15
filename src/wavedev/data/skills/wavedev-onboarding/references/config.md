@@ -6,9 +6,11 @@
 3. `wavedev.toml` walking up from the wave dir (nearest wins; walk stops at `$HOME` or a file with `root = true`, which is stripped before merging)
 4. `<wave>/.wavedev/config.toml`
 5. Guide YAML front matter (excluding reserved keys: `status`, `dropped_reason`, `merged_into`, `split_from`, `depends_on`)
-6. Per-guide runtime overrides (`wavedev set <guide> <key> <value>`, stored in `guides/NN.json`; allowed keys: `plan`, `code_changes`, `isolation`, `profile`, `commit.instruct`)
+6. Per-guide runtime overrides (`wavedev set <guide> <key> <value>` or `start` overrides, stored in `guides/NN.json`): `plan`, `code_changes`, `isolation`, `profile`, `commit.instruct`, `roles.<role>`, `roles.<role>.model`, `roles.<role>.harness`.
 7. `WAVEDEV_<PATH>` env vars (`__` nests, e.g. `WAVEDEV_COMMIT__INSTRUCT=false`)
 8. CLI flags
+
+For `plan`, `impl`, `review` or `ask`, select a chat profile with `roles.<role>` or override just its model or harness. `wavedev set 01 roles.impl.model :medium` changes only effort (`:effort` shorthand). An empty string clears a role override. Inspect resolved settings and profiles with `wavedev config [guide]`.
 
 **Two-pass merge:** `[profiles.*]` and `[chats.*]` definitions merge across all layers first (dicts deep-merge; lists replace, except `[[on]]` appends). Then layers 1→8 apply in order, expanding `profile = "<name>"` *under* that layer's own explicit keys.
 
@@ -19,6 +21,8 @@ schema_version = 1
 
 frontend = "tmux"                          # tmux | tern | none | <custom adapter>
 session = "wave-{wave}"                    # {wave} = wave.json id (defaults to wave dir name)
+                                           # "current" reuses the current frontend session
+auto_manager = true                        # start the manager alongside the planner on pane frontends
 repo = ""                                  # project repo path; "" = cwd when wave is created
 waves_dir = ""                             # bare wave names in plan/up/use (resolved from cwd upward; "" = cwd)
 add_dirs = []                              # extra directories passed to harnesses

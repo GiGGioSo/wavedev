@@ -50,6 +50,94 @@ def test_hooks_transition_plan_and_route_answer(wave, fake_frontend):
 
 
 @pytest.mark.parametrize("harness", ["fake", "other"])
+def test_approval_respawns_for_role_overrides_on_same_profile(wave, harness, monkeypatch):
+    (wave / "01_feature.md").touch()
+    if harness == "other":
+        adapter = Path.home() / ".config/wavedev/adapters/harness/other.py"
+        adapter.parent.mkdir(parents=True)
+        shutil.copyfile(Path(__file__).parent / "fakes/harness/fake.py", adapter)
+    overrides = {"roles.impl.model": ":medium", "roles.impl.harness": harness}
+    cid, = chats.start_guides(wave, ["01"], by=None, overrides=overrides)
+    original = chats.read(wave, cid)
+    assert original["model"] == "opus:high" and original["harness"] == "fake"
+    # Deliver the detached hook below, after inspecting the pending transition.
+    popen = subprocess.Popen
+
+    def defer_respawn(argv, **kwargs):
+        if argv[-3:] != ["hook", "fake", "respawn"]:
+            return popen(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", defer_respawn)
+    native(wave, cid, "plan.approved", {"plan": "approved"})
+    assert store.read_json(wave / ".wavedev/local/handles.json")[cid]["respawn"] is True
+    native(wave, cid, "respawn", {})
+    current = guides.load_state(wave, "01")["chats"][-1]
+    impl = chats.read(wave, current)
+    assert impl["role"] == "impl" and impl["profile"] == original["profile"]
+    assert (impl["model"], impl["harness"]) == ("opus:medium", harness)
+    assert (current == cid) == (harness == "fake")
+    assert ("resume" if current == cid else "start") in (wave / f".wavedev/local/run/{current}.sh").read_text()
+
+
+def test_open_adopted_planner_only_reuses_own_live_pane(wave, monkeypatch):
+    chats.adopt(wave, ("fake", "existing"))
+    frontend = chats.load_adapter("frontend", "fake", guides.settings(wave, None), wave)
+    pane = frontend.open("existing", "planner", "planner", ["sh"], wave)
+    events.set_handle(wave, "planner", handle=pane, frontend="fake")
+    monkeypatch.setenv("FAKE_PANE", "different")
+    with pytest.raises(WavedevError, match="already open"):
+        chats.open_argv(wave, "planner")
+    monkeypatch.setenv("FAKE_PANE", pane)
+    assert "resume planner --prompt" in Path(chats.open_argv(wave, "planner")[1]).read_text()
+    assert chats.handle(wave, "planner") == pane
+
+
+def test_reopen_preserves_initial_adoption_prompt(wave, fake_frontend, monkeypatch):
+    monkeypatch.setenv("WAVEDEV_CHATS__DEFAULT__INCLUDE", '["adoption instructions"]')
+    chats.adopt(wave, ("fake", "existing"))
+    (wave / ".wavedev/local/run/planner.sh").write_text("replaced after adoption")
+    assert chats.reopen(wave, "planner") == "planner"
+    pane = fake_frontend()["panes"][chats.handle(wave, "planner")]
+    assert "adoption instructions" in Path(pane["argv"][1]).read_text()
+    assert chats.read(wave, "planner")["status"] == "working"
+    chats.prune(wave, ["planner"], by=None)
+    chats.reopen(wave, "planner")
+    assert "adoption instructions" not in Path(pane["argv"][1]).read_text()
+
+
+def test_manager_rejects_symlinked_index(wave):
+    outside = wave.parent / "private"
+    outside.write_text("not for the manager")
+    (wave / "00_index.md").symlink_to(outside)
+    with pytest.raises(WavedevError, match="unsafe index file"):
+        chats.start_chat(wave, "manager")
+    assert not (wave / ".wavedev/local/run/manager.sh").exists()
+
+
+def test_failed_batch_start_does_not_change_guide_settings(wave):
+    (wave / "01_first.md").touch()
+    (wave / "02_started.md").touch()
+    chats.start_guides(wave, ["2"], by=None)
+    with pytest.raises(WavedevError, match="guide 02 already started"):
+        chats.start_guides(wave, ["1", "2"], by=None, overrides={"roles.impl.model": "new"})
+    for gid in ("01", "02"):
+        state = guides.load_state(wave, gid)
+        assert not state["overrides"] and not state["settings_history"]
+    assert guides.load_state(wave, "01")["phase"] == "todo"
+
+
+def test_ask_fallback_uses_live_worker_overrides(wave, monkeypatch):
+    monkeypatch.setenv("WAVEDEV_CHATS__DEFAULT__HARNESS", "claude")
+    monkeypatch.setenv("WAVEDEV_CHATS__CHEAP__HARNESS", "claude")
+    (wave / "01_feature.md").touch()
+    overrides = {"plan": "false", "roles.impl.harness": "fake", "roles.impl.model": "worker-model"}
+    cid, = chats.start_guides(wave, ["1"], by=None, overrides=overrides)
+    answer = json.loads(chats.ask(wave, cid, "Which model?"))
+    assert answer["model"] == "worker-model"
+    assert answer["session"] == chats.read(wave, cid)["session"]
+
+
+@pytest.mark.parametrize("harness", ["fake", "other"])
 def test_ask_uses_compatible_profile_without_touching_live_chat(wave, monkeypatch, harness):
     (wave / "01_feature.md").touch()
     cid, = chats.start_guides(wave, ["1"], by=None)

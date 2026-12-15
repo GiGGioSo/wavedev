@@ -24,6 +24,8 @@ def add(wave, gids, event, run=None, sh=None, caller=None):
     if run is not None and (not isinstance(run, list) or not run or not run[0]
                             or not all(isinstance(arg, str) and '\0' not in arg for arg in run)):
         raise WavedevError("expected wavedev command arguments")
+    if run and run[0].startswith(("_", "-")):
+        raise WavedevError("expected a public command; cannot trigger internal commands or global flags")
     if sh is not None and (not isinstance(sh, str) or not sh.strip() or '\0' in sh):
         raise WavedevError("expected a shell command")
     if sh is not None and (caller is not None or "WAVEDEV_CHAT" in os.environ):
