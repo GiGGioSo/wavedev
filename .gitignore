@@ -2,6 +2,7 @@ __pycache__/
 .venv/
 *.egg-info/
 dist/
-.omp/
+.omp/*
+!.omp/rules/
 .ruff_cache/
 .pytest_cache/

@@ -14,7 +14,7 @@
 - **Small-footprint hackability:** Keep `core/` and adapters compact, readable, and boring (~50–220 LOC single-file adapters, no daemon, no TUI wizards, no speculative abstractions).
 - **SemVer & mid-wave compatibility:** Follow Semantic Versioning from `v1.0.0`. Existing waves must keep working across upgrades, including mid-wave. Evolve persisted formats only through explicit `schema_version` migrations in `core/migrate.py` (`docs/design.md` §4.8); no compatibility shims elsewhere.
 - **Trust boundaries (same-UID model):** Keep `WAVEDEV_CHAT` (caller identity) strictly separate from `WAVEDEV_EVENT_CHAT` (event subject). Shell triggers (`--sh`) stay human-CLI only. `setup`, `init`, and `doctor` never import untrusted repo `adapters_path` plugins.
-- **Docs & packaging parity:** Any user-visible CLI, config, skill, or prompt change updates `docs/design.md`, `docs/decisions.md` (when a principle/contract changes), bundled skills, and `README.md`. Keep `README.md` links and images as absolute GitHub URLs so PyPI renders cleanly without 404s.
+- **Docs & packaging parity:** Any user-visible CLI, config, skill, or prompt change updates `docs/design.md`, `docs/decisions.md` (when a principle/contract changes), bundled docs (`data/docs/`), skills, and `README.md`. Keep `README.md` links and images as absolute GitHub URLs so PyPI renders cleanly without 404s.
 
 ## Hard Boundaries
 - **Stack:** Python ≥ 3.11, `pyproject.toml`. Only runtime dependency is `PyYAML` (dev tools belong in `[dependency-groups]`). Do not add runtime dependencies.
