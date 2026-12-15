@@ -36,7 +36,7 @@ def head(cwd: Path) -> str | None:
             ref = head_file.read_text(encoding="utf-8").strip()
             if _HEX40.fullmatch(ref):
                 return ref
-            if ref.startswith("ref: refs/"):
+            if ref.startswith("ref: refs/") and ".." not in Path(ref[5:]).parts:
                 target = dot_git / ref[5:]
                 if target.is_file():
                     sha = target.read_text(encoding="utf-8").strip()

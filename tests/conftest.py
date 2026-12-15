@@ -59,7 +59,7 @@ def _copy_tree(src: Path, dst: Path) -> None:
 
 def pytest_xdist_auto_num_workers(config):
     # Focused single-file/nodeid, --pdb, or -s runs skip xdist worker spawn overhead.
-    if config.option.usepdb or config.option.capture == "no":
+    if getattr(config.option, "usepdb", False) or getattr(config.option, "capture", None) == "no":
         return 0
     targets = [arg for arg in config.args if not arg.startswith("-")]
     if len(targets) == 1 and ("::" in targets[0] or Path(targets[0]).is_file()):
@@ -71,11 +71,16 @@ def pytest_configure(config):
     # Run once in the controller so xdist workers inherit the fast git PATH and env.
     if not os.environ.get("PYTEST_XDIST_WORKER"):
         if sys.platform == "darwin" and shutil.which("git") == "/usr/bin/git":
-            probe = subprocess.run(["xcrun", "-f", "git"], capture_output=True, text=True)
-            if probe.returncode == 0 and probe.stdout.strip():
-                git_dir = str(Path(probe.stdout.strip()).parent)
+            try:
+                probe = subprocess.run(["xcrun", "-f", "git"], capture_output=True, text=True)
+            except OSError:
+                probe = None
+            resolved = probe.stdout.strip() if probe and probe.returncode == 0 else ""
+            if resolved and resolved != "/usr/bin/git" and Path(resolved).is_file():
+                git_dir = str(Path(resolved).parent)
                 os.environ["PATH"] = f"{git_dir}:{os.environ.get('PATH', '')}"
-        # Skip system gitconfig/gitattributes and fsync barriers for ephemeral tmp_path test repos.
+        # Skip global/system gitconfig, gitattributes, and fsync barriers for ephemeral tmp_path repos.
+        os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
         os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
         os.environ["GIT_ATTR_NOSYSTEM"] = "1"
         os.environ["GIT_CONFIG_COUNT"] = "2"
@@ -90,7 +95,7 @@ def pytest_collection_modifyitems(items):
         base = item.name.partition("[")[0]
         if base in _SLOWEST_TESTS:
             return _SLOWEST_TESTS[base]
-        return _SLOW_MODULES.get(Path(item.fspath).name, 99)
+        return _SLOW_MODULES.get(item.path.name, 99)
 
     items.sort(key=priority)
 

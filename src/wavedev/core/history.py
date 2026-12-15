@@ -49,7 +49,8 @@ def _stage(wave, specs, directory=None) -> bool:
                  directory=directory).stdout
     if not names:
         return False
-    _git(wave, "--literal-pathspecs", "add", "-fA", "--", *names.rstrip("\0").split("\0"), directory=directory)
+    unique = list(dict.fromkeys(names.rstrip("\0").split("\0")))
+    _git(wave, "--literal-pathspecs", "add", "-fA", "--", *unique, directory=directory)
     return True
 
 
@@ -86,7 +87,7 @@ def head(wave, directory=None) -> str | None:
         ref = head_file.read_text(encoding="utf-8").strip()
         if _HEX40.fullmatch(ref):
             return ref
-        if ref.startswith("ref: refs/"):
+        if ref.startswith("ref: refs/") and ".." not in Path(ref[5:]).parts:
             target = directory / ref[5:]
             if target.is_file():
                 sha = target.read_text(encoding="utf-8").strip()
