@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.3.0] - 2026-12-15
+
+### Added
+
+- Automatic manager startup (`auto_manager = true`, configurable across all layers or skipped with `--no-manager`) and a `manager` coordination tool.
+- `wavedev enter` and detached post-exit handoff on `wavedev up` to open and focus `planner` and `manager` inside the wave's Tern or tmux session (`focus` frontend capability, `session = "current"` opt-in, and read-only `same_pane` stale-handle recovery).
+- Built-in reference manual (`wavedev docs [PAGE | search WORD...] [--json]` and `docs` coordination tool) bundling 7 topic pages.
+- Resolved configuration inspection (`wavedev config [guide] [--json]` and `config` coordination tool) showing merged profiles, chats, and effective roles.
+- Wave-local per-guide role, model, effort (`:effort` shorthand), and harness overrides via `wavedev set` (`roles.<role>`, `roles.<role>.model`, `roles.<role>.harness`) and `wavedev start` (`--profile`, `--plan`/`--no-plan`, `--isolation`, `--model`, `--plan-model`, `--impl-model`, `--harness`, `--plan-harness`, `--impl-harness`, `--set KEY=VALUE`), honored across `plan` → `impl` respawn, `ask`, and `review`.
+
+### Changed
+
+- `wavedev start` now echoes each started chat's role, harness, and model; `wavedev config` formats `harness=... model=...` unambiguously.
+- Streamlined stock `manager` and `planner` prompts and hardened trust boundaries around `plan`/`up`/`_handoff`, MCP caller identity, and symlinked index files.
+
 ## [1.2.0] - 2026-12-14
 
 ### Added
