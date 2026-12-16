@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- The project homepage on PyPI and Homebrew is now [wavedev.art](https://wavedev.art/).
+
 ## [1.3.0] - 2026-12-15
 
 ### Added

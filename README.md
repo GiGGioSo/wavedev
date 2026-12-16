@@ -1,6 +1,6 @@
 # ![wavedev](https://raw.githubusercontent.com/GiGGioSo/wavedev/main/docs/cast-book.jpg)
 
-**Run parallel, long-lived coding agent chats around one shared plan — and stay the one they talk to.**
+**Run parallel, long-lived coding agent chats around one shared plan — and stay the one they talk to.** · [wavedev.art](https://wavedev.art/)
 
 A **wave** is a shared plan for a piece of work. You shape it with a planner chat and divide it into numbered Markdown files called **guides**. Each guide gets its own worker chat. You can follow one worker closely while the others work in parallel.
 

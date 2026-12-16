@@ -27,7 +27,7 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/GiGGioSo/wavedev"
+Homepage = "https://wavedev.art"
 Repository = "https://github.com/GiGGioSo/wavedev"
 Issues = "https://github.com/GiGGioSo/wavedev/issues"
 Changelog = "https://github.com/GiGGioSo/wavedev/blob/main/CHANGELOG.md"
