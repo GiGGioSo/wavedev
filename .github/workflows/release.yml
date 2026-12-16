@@ -169,7 +169,7 @@ jobs:
           Path("Formula/wavedev.rb").write_text(f'''class Wavedev < Formula
             include Language::Python::Virtualenv
 
-            desc "File-based, daemonless orchestrator for parallel agent chats"
+            desc "File-based CLI for parallel AI coding agent chats around one shared plan"
             homepage "https://wavedev.art"
             url "{url}"
             sha256 "{sha}"
