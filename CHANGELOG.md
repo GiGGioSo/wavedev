@@ -6,6 +6,7 @@
 
 - The project homepage on PyPI and Homebrew is now [wavedev.art](https://wavedev.art/).
 - The README documents what data leaves your machine (only through the agent CLIs and handlers you configure) and that transcripts are not git-ignored by default; copyright is attributed to Gioele Pettarini.
+- The README cover now loads from a fixed commit URL, so published READMEs keep their image; its sources and rights are recorded in `docs/artwork.md`.
 
 ## [1.3.0] - 2026-12-15
 

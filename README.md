@@ -1,4 +1,4 @@
-# ![wavedev](https://raw.githubusercontent.com/GiGGioSo/wavedev/main/docs/cast-book.jpg)
+# ![wavedev](https://raw.githubusercontent.com/GiGGioSo/wavedev/371d735fb29b9c890d4432812855bf19b5e420c7/docs/cast-book.jpg)
 
 **Run parallel, long-lived coding agent chats around one shared plan — and stay the one they talk to.** · [wavedev.art](https://wavedev.art/)
 
@@ -190,4 +190,4 @@ wavedev is an independent project, not affiliated with or endorsed by Anthropic 
 
 Copyright 2026 Gioele Pettarini. Licensed under the [Apache License 2.0](https://github.com/GiGGioSo/wavedev/blob/main/LICENSE).
 
-*Cover after Kazimir Malevich’s costume designs for Victory Over the Sun (1913): Old-timer and Athlete of the Future. The wavedev mark is drawn from the latter.*
+*Cover after Kazimir Malevich’s costume designs for Victory Over the Sun (1913): Old-timer and Athlete of the Future. The originals are in the public domain; the wavedev mark is drawn from the latter. [Artwork sources and rights](https://github.com/GiGGioSo/wavedev/blob/main/docs/artwork.md).*
