@@ -40,4 +40,4 @@ New frontends and harnesses don't need to live in this repo: drop a single file 
 1. Bump `version` in `pyproject.toml` and the `WAVEDEV_VERSION` default in `install.sh`. Add a `## [X.Y.Z] - YYYY-MM-DD` entry to `CHANGELOG.md`.
 2. Run `uv lock`, `uv run ruff check .`, and `uv run pytest`. The installer tests check that `install.sh` matches `pyproject.toml`.
 3. Commit and push `main`, then push an annotated tag: `git tag -a vX.Y.Z -m "wavedev vX.Y.Z" && git push origin vX.Y.Z`.
-4. Monitor `.github/workflows/release.yml`. It verifies the release, publishes to PyPI via OIDC Trusted Publishing, attaches the wheel, source distribution, `install.sh`, and `SHA256SUMS` to the GitHub Release, and updates `GiGGioSo/homebrew-tap` when `HOMEBREW_TAP_TOKEN` is set.
+4. Monitor `.github/workflows/release.yml`. It verifies the release, publishes to PyPI via OIDC Trusted Publishing, attaches the wheel, source distribution, `install.sh`, and `SHA256SUMS` to the GitHub Release, updates `GiGGioSo/homebrew-tap` when `HOMEBREW_TAP_TOKEN` is set, and bumps the version on wavedev.art (`GiGGioSo/wavedev-art`) when `SITE_DEPLOY_KEY` is set.
