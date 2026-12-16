@@ -174,12 +174,20 @@ Run `wavedev docs` to browse the bundled manual, or search it with `wavedev docs
 
 The index and guides sit alongside `reports/` and `findings/`. The `.wavedev/` directory holds chat and guide state, events, configuration and version history. Machine-local files such as pane handles and logs live under `.wavedev/local/`.
 
-By default, wavedev exports chat transcripts when available. Check `.wavedev/transcripts/` before sharing a wave. Set `transcripts = false` to disable future exports.
-
 </details>
+
+## Privacy
+
+wavedev sends no telemetry and uploads nothing to its maintainer. It launches agent CLIs that you install and sign in to separately, and those CLIs send your prompts, code and wave context to your provider under that provider’s terms and privacy settings ([Claude Code](https://code.claude.com/docs/en/legal-and-compliance), [Codex](https://help.openai.com/en/articles/11369540-using-codex)). Adapters and `[[on]]` handlers you configure can send data elsewhere.
+
+By default, wavedev exports chat transcripts to `.wavedev/transcripts/` when available, and they are not git-ignored. Check them before sharing a wave. Set `share_transcripts = false` before creating a wave to git-ignore its transcripts, or `transcripts = false` to stop future exports. Neither setting removes copies already written or committed.
+
+wavedev is an independent project, not affiliated with or endorsed by Anthropic or OpenAI.
 
 ---
 
 [Profiles](https://github.com/GiGGioSo/wavedev/blob/main/src/wavedev/data/docs/profiles.md) · [Git and worktrees](https://github.com/GiGGioSo/wavedev/blob/main/src/wavedev/data/docs/git.md) · [Design](https://github.com/GiGGioSo/wavedev/blob/main/docs/design.md) · [Decisions](https://github.com/GiGGioSo/wavedev/blob/main/docs/decisions.md) · [Roadmap](https://github.com/GiGGioSo/wavedev/blob/main/ROADMAP.md) · [Contributing](https://github.com/GiGGioSo/wavedev/blob/main/CONTRIBUTING.md) · [CI](https://github.com/GiGGioSo/wavedev/actions/workflows/ci.yml) · [Apache-2.0](https://github.com/GiGGioSo/wavedev/blob/main/LICENSE)
+
+Copyright 2026 Gioele Pettarini. Licensed under the [Apache License 2.0](https://github.com/GiGGioSo/wavedev/blob/main/LICENSE).
 
 *Cover after Kazimir Malevich’s costume designs for Victory Over the Sun (1913): Old-timer and Athlete of the Future. The wavedev mark is drawn from the latter.*

@@ -35,6 +35,10 @@ The full rules live in [AGENTS.md](AGENTS.md), which coding agents read too.
 
 New frontends and harnesses don't need to live in this repo: drop a single file in `~/.config/wavedev/adapters/{frontend,harness}/<name>.py`. The `wavedev-adapter` skill (installed by `wavedev init`) walks an agent through it.
 
+## License
+
+Unless you state otherwise, contributions you submit are licensed under the [Apache License 2.0](LICENSE) (section 5). Only submit material you have the right to license.
+
 ## Releasing
 
 1. Bump `version` in `pyproject.toml` and the `WAVEDEV_VERSION` default in `install.sh`. Add a `## [X.Y.Z] - YYYY-MM-DD` entry to `CHANGELOG.md`.
