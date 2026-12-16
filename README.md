@@ -1,15 +1,10 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/GiGGioSo/wavedev/main/docs/banner.jpg" alt="Detail of Kazimir Malevich, The Knife Grinder (1912–13)" width="100%">
-</p>
+# ![wavedev](https://raw.githubusercontent.com/GiGGioSo/wavedev/main/docs/cast-book.jpg)
 
-# wavedev
+**Run parallel, long-lived coding agent chats around one shared plan — and stay the one they talk to.**
 
-[![CI](https://github.com/GiGGioSo/wavedev/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/GiGGioSo/wavedev/actions/workflows/ci.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-informational.svg)](https://github.com/GiGGioSo/wavedev/blob/main/LICENSE)
+A **wave** is a shared plan for a piece of work. You shape it with a planner chat and divide it into numbered Markdown files called **guides**. Each guide gets its own worker chat. You can follow one worker closely while the others work in parallel.
 
-Run parallel, long-lived coding agent chats around one shared plan — and stay the one they talk to.
-
-You shape a **wave** (`00_index.md` plus numbered guides `01_*.md`, `02_*.md`, …) with a planner chat. Each guide gets its own worker chat in `tmux`, Tern, or your own terminal, running Claude Code (`claude`), Codex (`codex`), or Oh My Pi (`omp`). wavedev tracks every chat, scope change, review, and commit in plain files with no daemon.
+wavedev coordinates **between chats**. Inside each chat, your coding agent keeps its own tools, instructions and subagents.
 
 ```text
 $ wavedev status
@@ -17,163 +12,174 @@ Wave auth  /Users/me/waves/auth
 planner: planner
 manager: manager
 01  done     session-store  v1  01-a idle
-02  impl     token-refresh  v2  behind v1→v2  deps: 01  02-a waiting
-03  plan     rollout-docs  v1  03-a working
-reason missing: C4 02 (by user)
-review open: R1 01 (chat R1)
-question: 02-a form (wavedev question 02-a)
+02  impl     token-refresh  v2  behind v1→v2  02-a working
+03  plan     rollout-docs  v1  03-a waiting
+question: 03-a form (wavedev question 03-a)
 ```
 
-## Why wavedev
+Guide 01 is done. Worker `02-a` is still working from an older guide. Worker `03-a` has a question.
 
-- **Direct chats first, automation on your terms.** wavedev starts human-in-the-loop — you talk directly to each agent and decide when work moves forward, with nothing automated behind your back. Because every workflow piece is explicit (profiles, prompts, triggers, `events.jsonl`, handlers, adapters), wavedev grows with you as you automate more of your workflow over time.
-- **Around the chats, never inside.** It coordinates across parallel sessions without recreating what a single agent or its subagents already do well.
-- **Extreme adaptation over a tiny core.** Plain files, no daemon, a separate `.wavedev/history.git` version store, one runtime dependency (`PyYAML`), and single-file adapters — built so you and your agents can reshape config, methodology, and integrations from wave to wave or guide to guide.
+By default, you decide when to start workers, approve plans and request reviews. As your workflow takes shape, you can turn repeated instructions into prompts, assign different agents to different roles and automate the handoffs you trust. It all runs from plain files, without a daemon.
+
+[Command reference](https://github.com/GiGGioSo/wavedev/blob/main/src/wavedev/data/docs/cli.md) · [Configuration](https://github.com/GiGGioSo/wavedev/blob/main/src/wavedev/data/docs/config.md) · [Changelog](https://github.com/GiGGioSo/wavedev/blob/main/CHANGELOG.md)
 
 ## Install
 
-Requires `git`, Python ≥ 3.11, and at least one agent CLI (`claude`, `codex`, or `omp`). `tmux` or Tern is recommended.
+**Tell your agent**
 
-**PyPI (recommended)**
+```text
+Install wavedev with
+`uv tool install wavedev`, run
+`wavedev init`, then use the
+wavedev-onboarding skill to set me up.
+```
+
+**Or run it yourself**
 
 ```sh
 uv tool install wavedev && wavedev init
 ```
 
-Or with pipx: `pipx install wavedev && wavedev init`.
+Requires Git, Python 3.11+ and a coding agent CLI. Built-in adapters support Claude Code (`claude`), Codex (`codex`) and Oh My Pi (`omp`). The defaults use Claude Code in `tmux`.
 
-**Homebrew (macOS and Linux)**
+`wavedev init` installs the bundled skills, runs setup for configured agents and checks your tools. The **`wavedev-onboarding`** skill inspects your tools and repo, helps you choose models and a terminal, and writes `~/.config/wavedev/config.toml` with your approval.
+
+Re-run `wavedev init` after changing configuration or upgrading. In Codex, trust the hooks once in `/hooks`.
+
+<details>
+<summary>Other ways in · pipx, Homebrew, shell installer, source</summary>
+
+**pipx**
+
+```sh
+pipx install wavedev && wavedev init
+```
+
+**Homebrew** · macOS and Linux
 
 ```sh
 brew install GiGGioSo/tap/wavedev && wavedev init
 ```
 
-**Shell installer (no uv or Homebrew needed)**
+**Shell installer** · uses uv, pipx or a Python virtual environment, then runs `wavedev init`. No `sudo` or shell profile edits.
 
 ```sh
 curl -fsSL https://github.com/GiGGioSo/wavedev/releases/latest/download/install.sh | sh
 ```
 
-The [installer](https://github.com/GiGGioSo/wavedev/blob/main/install.sh) uses `uv`, `pipx`, or a Python virtual environment, then runs `wavedev init`. It never uses `sudo` or edits your shell profile.
-
-<details>
-<summary>Other ways to install</summary>
-
-Preview the script first:
+To inspect the [installer](https://github.com/GiGGioSo/wavedev/blob/main/install.sh) before running it:
 
 ```sh
 cd "$(mktemp -d)"
 curl -fsSL https://github.com/GiGGioSo/wavedev/releases/latest/download/install.sh -o install.sh
 less install.sh
 sh install.sh --dry-run
-sh install.sh
 ```
 
-From a checkout: `uv tool install . && wavedev init`.
+**From a checkout**
 
-Or let your agent do it. Paste into Claude Code, Codex, or omp:
-
-```text
-Install wavedev with `uv tool install wavedev`, run `wavedev init`, then use the wavedev-onboarding skill to set me up.
+```sh
+uv tool install . && wavedev init
 ```
 
 </details>
 
-`wavedev init` installs the bundled agent skills (`wavedev`, `wavedev-onboarding`, `wavedev-adapter`), configures your harnesses, and runs diagnostics. Re-run it after changing config or upgrading.
-
 ## How a wave works
 
-| Role | What it does |
-|---|---|
-| **Planner** | Keeps your intent across the wave: writes `00_index.md` and `NN_*.md` guides with you, pulls worker questions and drafts answers, records scope amendments. |
-| **Manager** | Optional fresh chat on a cheaper model for routine ops: starting workers, arranging layouts, routing review findings, proposing commits, scheduling one-shot triggers. |
-| **Workers** | One chat per guide (`plan` → `impl` → `done`). You talk to each worker directly. |
-| **Reviewers** | One chat per review across one or more completed guides, against the exact guide snapshots and combined diff. |
+A wave has its own folder, usually outside the project checkout. `00_index.md` describes the overall goal and how the work fits together. Each guide (`01_*.md`, `02_*.md`, …) describes one outcome, its scope and how to verify it.
 
-**1. Configure.** Ask your agent to run the **`wavedev-onboarding`** skill. It audits your tools and repo, drafts `~/.config/wavedev/config.toml`, and verifies the setup. Using Codex? Trust wavedev's hooks once in Codex `/hooks`.
+| Role | Responsibility |
+| --- | --- |
+| **Planner** | Maintains the index and guides with you. Keeps track of decisions that affect more than one worker. |
+| **Manager** | Handles routine requests like starting workers, arranging panes and routing findings. This optional chat keeps those details out of the planner’s conversation. |
+| **Worker** | Owns one guide. Proposes a plan, implements it after approval and reports what changed and which checks ran. |
+| **Reviewer** | Checks one or more completed guides against their combined diff and the exact instructions each worker finished with. |
 
-**2. Run a wave.** In any agent chat, ask *"Start a wave for auth"* or *"Turn this chat into a wave"* — the bundled **`wavedev`** skill handles the CLI. Or run commands directly:
+`tmux` and Tern host the chats in one session and support layouts and message delivery. You can also use your own terminals.
+
+### Start or resume a wave
+
+From a coding agent chat in your project repo, ask **“Start a wave for auth”** or **“Turn this chat into a wave.”** The bundled `wavedev` skill handles the commands.
+
+To start fresh from the terminal:
 
 ```sh
-cd ~/src/myproject
-wavedev plan ~/waves/auth     # create a wave and open the planner (or `wavedev plan auth` with waves_dir)
-# …shape 00_index.md and 01_*.md, 02_*.md with the planner…
-wavedev start 01 02           # one worker chat per guide
-wavedev status                # progress, behind guides, open questions, reviews
-wavedev impl 01               # approve 01's plan and enter implementation
-wavedev when 01 02 done -- review 01 02 --route each
-wavedev manager               # optional helper chat
+wavedev plan ~/waves/auth
 ```
 
-Already deep in a chat? Run `wavedev up ~/waves/auth` and exit the chat. With Tern or `tmux`, wavedev arranges to open the wave session with your conversation as planner alongside a manager. Run `wavedev enter` to enter manually. With `frontend = "none"`, use `wavedev open planner` in the current terminal.
+This opens the planner and, in `tmux` or Tern, a manager by default. Add `--no-manager` to skip it. To keep an existing conversation as the planner, run `wavedev up ~/waves/auth` from that chat instead, then exit it to hand it over.
 
-## What makes it different
+Once the guides exist, you can ask the planner or manager to coordinate the work, or use the CLI directly from the repo:
 
-- **Observed lifecycle, explicit `done`.** Harness hooks report status (`working`, `waiting`, `idle`) and plan approval; ending a turn never finishes a guide. Workers finish by submitting a structured `report` (`## Summary`, `## Checks`) and calling `done`, which verifies claimed commits or saved patches. Operational guides can set `code_changes: false` to allow zero commits.
-- **Worker questions & safe delivery.** The planner pulls open questions (`question`/`peek`) or queries a read-only fork (`ask`), drafts an answer, and sends only after your approval. `send` dismisses structured question forms automatically but refuses pending plan or permission prompts so typing never accidentally approves them.
-- **Mid-wave scope changes & drift.** Every guide, index, report, and finding is versioned in `.wavedev/history.git` (never touching your project repo). Unrecorded hand edits stay allowed and surface as `reason missing` until annotated with `why`; edited guides mark active workers `behind v1→v2` and send the diff only on request.
-- **Flexible git isolation.** Run in one working tree (`none`), one worktree per wave (`wave`), or one worktree and branch per guide (`guide`, branching from the first `depends_on` guide). Commit attribution is tracked per guide, with `commit_propose` flagging shared edits before any commit.
-- **Cross-guide reviews & one-shot triggers.** Review several guides together against one deduplicated diff; `findings` splits results into `## <id>` sections so `--route each` sends each worker only its own findings. Schedule one-shot wavedev commands with `when` (shell `--sh` triggers are human-CLI only), and attach outbound `[[on]]` shell handlers for desktop alerts or external sync.
-- **Stock defaults, easy customization.** Shipped prompts carry neutral wavedev methodology with zero personal rules baked in. Run `wavedev prompts copy <role>` to customize any template in `~/.config/wavedev/prompts/` (delete the copy to fall back), or drop a single-file Python adapter into `~/.config/wavedev/adapters/{harness,frontend}/` using the **`wavedev-adapter`** skill.
+| Command | Effect |
+| --- | --- |
+| `wavedev start 01 02` | Open a worker chat for each guide. |
+| `wavedev status` | Show progress, changed guides, questions and reviews. |
+| `wavedev question 03` | Read the worker’s pending question. |
+| `wavedev impl 01` | Approve guide 01’s plan and start implementation. |
+| `wavedev review 01 02` | Review both completed guides together. |
+| `wavedev enter` | Return to the active wave’s planner. |
+| `wavedev reopen 02` | Resume a closed worker chat. |
+| `wavedev use ~/waves/auth` | Switch the repo’s active wave. |
 
-## Configure
+With `frontend = "none"`, use `wavedev open planner` or `wavedev open 02` to run a chat in the current terminal. Type replies there.
 
-Most setups need one file, `~/.config/wavedev/config.toml`. **Chat profiles** (`[chats.<name>]`) bind a harness, model, prompt includes, and native harness settings; **wave profiles** (`[profiles.<name>]`) assign a chat profile to each role.
+## Coordinating parallel work
+
+**Progress.** A guide’s phase (`todo`, `plan`, `impl`, `done`) is separate from its chat’s activity (`working`, `waiting`, `idle`, `exited`). An idle worker may still have work left. To finish, it submits a report and calls `done`. wavedev checks its commits or saves a patch, depending on configuration.
+
+**Questions.** You can answer a worker directly or ask the planner to read the question in context and draft a reply for your approval. `wavedev send` delivers messages but refuses pending plan and permission prompts.
+
+**Changes to the plan.** Edit a guide yourself or revise it with the planner. `behind v1→v2` means the worker received version 1 and the guide is now at version 2. `wavedev changes 02` lists the change history. `wavedev send 02 --guide-update` sends the diff and the reason to that worker.
+
+**Git isolation.** Workers share your checkout by default (`none`). Before implementation starts, you can give the whole wave a separate worktree (`wave`) or each guide its own branch and worktree (`guide`). Nothing merges automatically. The plan has its own version history in `.wavedev/history.git`, separate from the project’s commits.
+
+**Reviews and automation.** A reviewer can check related guides together. With `--route each`, wavedev sends each worker only its own findings. Request a review when you’re ready, or schedule it in advance:
+
+```sh
+wavedev when 01 02 done -- review 01 02 --route each
+```
+
+This runs once, when both guides are done. For recurring actions such as notifications, use [event handlers](https://github.com/GiGGioSo/wavedev/blob/main/src/wavedev/data/docs/triggers.md) or read `.wavedev/events.jsonl`. Only configure trusted `[[on]]` commands: they run outside the agent sandbox.
+
+## Configuration
+
+The agent, model and instructions can differ by role. A **chat profile** defines how to run a chat. A **wave profile** assigns chat profiles to roles and sets defaults for the work.
+
+For example, this `~/.config/wavedev/config.toml` keeps the standard planner and manager, uses Codex for implementation and gives each guide its own worktree:
 
 ```toml
 schema_version = 1
-frontend = "tmux"                     # tmux | tern | none | <custom adapter>
-waves_dir = "~/waves"                 # wavedev plan auth creates ~/waves/auth
-isolation = "guide"                   # none | wave | guide (git worktrees)
+waves_dir = "~/waves"
+isolation = "guide"
 
-[commit]
-rules = "@/home/me/rules/commits.md"  # inline text or "@path"
-
-# Chat profiles. model = "<name>:<effort>"
-[chats.default]
-harness = "claude"
-model = "opus:high"
-
-[chats.fast]
+[chats.builder]
 harness = "codex"
 model = "gpt-5.5:medium"
-include = ["@/home/me/rules/style.md"]
 
-[chats.cheap]
-harness = "claude"
-model = "haiku"
-
-[chats.default.config.hooks]          # deep-merged into native harness config
-Stop = [{ hooks = [{ type = "command", command = "say done" }] }]
-
-# Wave profiles. Unlisted roles inherit defaults.
 [profiles.default.roles]
-impl = "fast"
-
-[profiles.quick]                      # wavedev plan auth --profile quick
-plan = false                          # workers start implementing right away
-isolation = "none"
-
-# Outbound handlers (run outside the harness sandbox; event JSON on stdin)
-[[on]]
-event = "guide.done"                  # globs work: "guide.*"
-run = "ntfy publish wave '{guide} done'"
+impl = "builder"
 ```
 
-`@` paths are absolute or relative to the wave folder. Settings layer from defaults down to a single guide:
+With `waves_dir` set, `wavedev plan auth` creates the wave under `~/waves`. Shared settings can be overridden for a directory of waves, a single wave or one guide. `wavedev config 02` shows the effective settings for guide 02.
 
-| Layer | Example |
-|---|---|
-| `wavedev.toml` above your waves | `root = true` plus shared settings for every wave under it |
-| `<wave>/.wavedev/config.toml` | settings for one wave |
-| Guide front matter | `profile: quick` or `code_changes: false` at the top of `03_docs.md` |
-| Runtime override | `wavedev set 03 profile quick` |
-| Environment | `WAVEDEV_FRONTEND=none wavedev start 01` |
+**Prompts.** `wavedev prompts copy review` puts an editable copy of the reviewer’s instructions in `~/.config/wavedev/prompts/review.md`. Delete the copy to remove the override. Use `include` in a chat profile to add your own rules without replacing the template.
 
-Inspect effective settings with `wavedev config [guide]`. Browse `wavedev docs` or see [design §5](https://github.com/GiGGioSo/wavedev/blob/main/docs/design.md#5-config) for defaults and merge order.
+**Adapters.** The agent CLI and the terminal that hosts it are independent choices. Each adapter is a single Python file. You or your agent can add a new one without changing wavedev itself. The `wavedev-adapter` skill works from the same interfaces as the [built-in adapters](https://github.com/GiGGioSo/wavedev/tree/main/src/wavedev/adapters).
 
-## More
+Run `wavedev docs` to browse the bundled manual, or search it with `wavedev docs search isolation`.
 
-- [Design](https://github.com/GiGGioSo/wavedev/blob/main/docs/design.md) (how it works), [Decisions](https://github.com/GiGGioSo/wavedev/blob/main/docs/decisions.md) (why), [Roadmap](https://github.com/GiGGioSo/wavedev/blob/main/ROADMAP.md), [Changelog](https://github.com/GiGGioSo/wavedev/blob/main/CHANGELOG.md).
-- **Upgrades & compatibility:** Follows semantic versioning with versioned state and config schemas (`schema_version`) — existing waves keep working across upgrades (even mid-wave), and `wavedev migrate --wave <dir>` upgrades a wave's files in place.
-- [Contributing](https://github.com/GiGGioSo/wavedev/blob/main/CONTRIBUTING.md) · [Apache-2.0](https://github.com/GiGGioSo/wavedev/blob/main/LICENSE) · Banner: Kazimir Malevich, *The Knife Grinder (Principle of Glittering)*, 1912–13, public domain.
+<details>
+<summary>What’s stored in a wave?</summary>
+
+The index and guides sit alongside `reports/` and `findings/`. The `.wavedev/` directory holds chat and guide state, events, configuration and version history. Machine-local files such as pane handles and logs live under `.wavedev/local/`.
+
+By default, wavedev exports chat transcripts when available. Check `.wavedev/transcripts/` before sharing a wave. Set `transcripts = false` to disable future exports.
+
+</details>
+
+---
+
+[Profiles](https://github.com/GiGGioSo/wavedev/blob/main/src/wavedev/data/docs/profiles.md) · [Git and worktrees](https://github.com/GiGGioSo/wavedev/blob/main/src/wavedev/data/docs/git.md) · [Design](https://github.com/GiGGioSo/wavedev/blob/main/docs/design.md) · [Decisions](https://github.com/GiGGioSo/wavedev/blob/main/docs/decisions.md) · [Roadmap](https://github.com/GiGGioSo/wavedev/blob/main/ROADMAP.md) · [Contributing](https://github.com/GiGGioSo/wavedev/blob/main/CONTRIBUTING.md) · [CI](https://github.com/GiGGioSo/wavedev/actions/workflows/ci.yml) · [Apache-2.0](https://github.com/GiGGioSo/wavedev/blob/main/LICENSE)
+
+*Cover after Kazimir Malevich’s costume designs for Victory Over the Sun (1913): Old-timer and Athlete of the Future. The wavedev mark is drawn from the latter.*
