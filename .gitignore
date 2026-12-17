@@ -2,6 +2,7 @@ __pycache__/
 .venv/
 *.egg-info/
 dist/
+waves/
 .omp/*
 !.omp/rules/
 .ruff_cache/
