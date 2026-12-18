@@ -1,4 +1,8 @@
 import json
+import os
+import shutil
+import subprocess
+import sys
 from importlib.resources import files
 
 import pytest
@@ -118,3 +122,178 @@ def test_own_session_transcript(chat, monkeypatch):
     assert omp.transcript(chat, str(source)) == source
     chat.session = "current"
     assert omp.transcript(chat, None) == source
+
+
+@pytest.fixture
+def revision_bridge(tmp_path):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("native extension tests require Node with TypeScript stripping")
+    version = subprocess.check_output([node, "--version"], text=True).strip().lstrip("v")
+    major, minor = map(int, version.split(".")[:2])
+    if (major, minor) < (22, 18) or major == 23 and minor < 6:
+        pytest.skip("native extension tests require Node with TypeScript stripping")
+    cli = """
+import json, sys
+if sys.argv[2:] == ["tool", "--list"]:
+    print("[]")
+else:
+    with open(sys.argv[1], "a", encoding="utf-8") as log:
+        print(json.dumps([sys.argv[4], json.load(sys.stdin)]), file=log)
+"""
+    hooks = tmp_path / "hooks.jsonl"
+    env = os.environ | {
+        "WAVEDEV_CHAT": "01-a", "WAVEDEV_WAVE": str(tmp_path), "WAVEDEV_LAUNCH": "launch",
+        "WAVEDEV_ARGV": json.dumps([sys.executable, "-c", cli, str(hooks)]),
+    }
+    extension = files("wavedev") / "data" / "omp" / "wavedev.ts"
+
+    def run(script):
+        result = subprocess.run(
+            [node, "--input-type=module", "-", str(extension), str(hooks)],
+            text=True, input=_REVISION_HOST + script, env=env, capture_output=True, timeout=5,
+        )
+        assert result.returncode == 0, result.stderr
+
+    return run
+
+
+_REVISION_HOST = r"""
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+const wavedev = (await import(pathToFileURL(process.argv[2]))).default;
+const directory = join(process.env.WAVEDEV_WAVE, ".wavedev", "local", "run", "01-a");
+mkdirSync(directory, {recursive: true});
+const mailbox = join(directory, "plan-revision.json");
+const receipt = request => join(directory, `plan-revision-${request.request_id}.receipt`);
+const feedback = "Plan revision feedback:\n\n/Rename this heading";
+const hooks = new Map(), intervals = new Map(), calls = [];
+let clock = 1000, session = "session", pending, sequence = 0;
+Date.now = () => clock;
+const ctx = {
+    agent: {kind: "main"},
+    sessionManager: {getSessionId: () => session, getSessionFile: () => "transcript"},
+    getPendingPlanReview: () => pending,
+    resolvePlanReview: (...args) => { calls.push(args); return true; },
+    setInterval: (fn, delay) => {
+        assert.equal(delay, 100);
+        const timer = Symbol();
+        intervals.set(timer, fn);
+        return timer;
+    },
+    setTimeout: () => Symbol(),
+    clearTimer: timer => intervals.delete(timer),
+};
+wavedev({on: (name, fn) => hooks.set(name, fn)});
+const emit = (type, data = {}) => hooks.get(type)?.({type, ...data}, ctx);
+const open = (id = "review-a") => {
+    pending = {reviewId: id, sessionId: session, planContent: `Plan ${id}`};
+    emit("plan_review_requested", pending);
+    clock += 5;
+};
+const tick = () => {
+    clock += 100;
+    for (const fn of [...intervals.values()]) fn();
+};
+const request = (overrides = {}) => {
+    const data = {
+        launch: "launch", session, request_id: (++sequence).toString(16).padStart(32, "0"),
+        feedback, created_at_ms: clock, expires_at_ms: clock + 1000, ...overrides,
+    };
+    writeFileSync(mailbox, JSON.stringify(data));
+    return data;
+};
+const resolved = (overrides = {}) =>
+    emit("plan_review_resolved", {reviewId: "review-a", sessionId: session, choice: "refine", by: "extension",
+                                  ...overrides});
+const message = (content, role = "user") => emit("message_start", {message: {role, content}});
+await emit("session_start");
+"""
+
+
+@pytest.mark.parametrize("resolution_first", [False, True])
+def test_revision_receipt_requires_entire_native_submission(revision_bridge, resolution_first):
+    first, second = ('resolved();', 'message(feedback);') if resolution_first else (
+        'message([{type: "text", text: feedback.slice(0, 4)}, {type: "text", text: feedback.slice(4)}]);',
+        'resolved();',
+    )
+    revision_bridge(f"""
+open();
+const sent = request();
+tick();
+assert.deepEqual(calls, [["review-a", "refine", {{feedback}}]]);
+message(feedback, "assistant");
+message(feedback.slice(1));
+resolved({{reviewId: "other-review"}});
+resolved({{sessionId: "other-session"}});
+{first}
+assert.equal(existsSync(receipt(sent)), false);
+{second}
+assert.equal(readFileSync(receipt(sent), "utf8"), sent.request_id);
+const ordinaryHooks = readFileSync(process.argv[3], "utf8").trim().split("\\n").map(line => JSON.parse(line));
+assert.deepEqual(ordinaryHooks.filter(([event]) => event === "plan_review_requested"),
+    [["plan_review_requested", {{planContent: "Plan review-a"}}]]);
+assert.deepEqual(ordinaryHooks.at(-1), ["plan_review_resolved", {{choice: "refine"}}]);
+open("review-b");
+request({{request_id: sent.request_id}});
+tick();
+assert.equal(calls.length, 1);
+""")
+
+
+def test_revision_never_refines_an_unrelated_review(revision_bridge):
+    revision_bridge("""
+open();
+for (const invalid of [{launch: "old"}, {session: "other"}, {expires_at_ms: clock - 1}]) {
+    request(invalid);
+    tick();
+}
+const old = request();
+clock += 10;
+open("review-b");
+tick();
+assert.equal(calls.length, 0);
+const fresh = request();
+const linkTarget = join(directory, "target");
+writeFileSync(linkTarget, readFileSync(mailbox));
+rmSync(mailbox);
+symlinkSync(linkTarget, mailbox);
+tick();
+assert.equal(calls.length, 0);
+rmSync(mailbox);
+request(fresh);
+pending = {...pending, reviewId: "different-native-review"};
+tick();
+assert.equal(calls.length, 0);
+assert.equal(existsSync(receipt(old)) || existsSync(receipt(fresh)), false);
+
+open("review-c");
+request();
+pending = {...pending, sessionId: "different-native-session"};
+tick();
+assert.equal(calls.length, 0);
+""")
+
+
+@pytest.mark.parametrize("invalidate", ["local", "expired", "removed", "replaced", "switch", "shutdown"])
+def test_revision_does_not_acknowledge_invalidated_submission(revision_bridge, invalidate):
+    action = {
+        "local": 'resolved({by: "local"});',
+        "expired": 'clock = sent.expires_at_ms;',
+        "removed": 'rmSync(mailbox);',
+        "replaced": 'request();',
+        "switch": 'session = "new"; emit("session_switch"); session = "session";',
+        "shutdown": 'emit("session_shutdown");',
+    }[invalidate]
+    revision_bridge(f"""
+open();
+const sent = request();
+tick();
+assert.equal(calls.length, 1);
+{action}
+resolved();
+message(feedback);
+assert.equal(existsSync(receipt(sent)), false);
+""")

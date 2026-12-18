@@ -124,8 +124,8 @@ def test_validates_snapshots_and_routes_only_nonempty_guide_sections(wave, fake_
     reviewer_pane = chats.handle(wave, rid)
     status = status_text(wave)
     assert f"review done: {rid}" in status and f"findings/{rid}.md" in status
-    notices = fake_frontend()["panes"][chats.handle(wave, manager)]["typed"]
-    assert any("review.done" in notice and str(path) in notice for notice in notices)
+    assert fake_frontend()["panes"][chats.handle(wave, manager)]["typed"] == []
+    assert any("review.done" in notice and str(path) in notice for notice in fake_frontend()["status"])
     assert set(chats.prune(wave, None, manager)) == {"02-a", rid}
     assert not fake_frontend()["panes"][reviewer_pane]["alive"]
     assert f"review done: {rid}" not in status_text(wave)

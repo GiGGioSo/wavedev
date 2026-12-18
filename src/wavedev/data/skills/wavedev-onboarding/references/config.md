@@ -41,7 +41,7 @@ instruct = true                            # true: require claimed commits at do
 rules = ""                                 # inline text or "@/abs/path/to/rules.md"
 
 [notify]
-manager = true                             # send [wavedev] notices to manager pane
+manager = true                             # delivery to a ready, idle manager; status display is independent
 events = ["guide.done", "review.done", "trigger.fired", "trigger.failed"]
 
 # Outbound handlers (run via `sh -c` in repo, outside harness sandbox, event JSON on stdin):
@@ -81,10 +81,11 @@ model = "haiku"
 - **`@path` does NOT expand `~`:** `prompts.py` resolves `@path` via `wave / path`. In `~/.config/wavedev/config.toml`, always use **absolute paths** (`@/absolute/path/to/rules.md`), never `@~/...`. Relative `@rules.md` only works for wave-local files.
 - **Keep configs minimal:** Only write keys that differ from `defaults.toml` (plus `schema_version = 1`).
 - **Worktree isolation:** Choose isolation and wave profile before starting a guide. The worker plans in its implementation worktree; isolation is fixed at start, and `set` refuses wave profile changes while the worktree exists.
+- **Manager notices:** `notify.events` accepts case-sensitive event globs. Disabling `notify.manager` pauses its cursor, not frontend status or handlers. See `wavedev docs triggers`.
 - **Native `config` deep-merge (`chats.<name>.config`):**
   - **Claude:** merged into launch `settings.json`; user `config.hooks` lists are preserved alongside wavedev's hooks.
   - **Codex:** flattened into `-c key=value` overrides.
-  - **omp:** merged into launch `omp.yml` (e.g. `prewalk = false`, `modelProviderOrder`, etc.); `[harness.omp.providers]` also sets per-model-family provider order.
+  - **omp:** merged into launch `omp.yml` (e.g. `prewalk = false`, `modelProviderOrder`, etc.); `[harness.omp.providers]` also sets per-model-family provider order. `wavedev send TARGET --revise-plan "FEEDBACK"` requires the updated extension in the live worker and never approves its plan.
 - **Trust boundary:** `[[on]]` handlers run unattended outside harness sandboxes. Never copy untrusted commands into `[[on]]`.
 - **Prompt template overrides:** Run `wavedev prompts copy <role>` and edit `~/.config/wavedev/prompts/<role>.md`. Use `--dir <wave>/.wavedev/prompts/` or `--dir <dir>/wavedev-prompts/` for narrower overrides without changing `chats.<name>.prompt`.
 - **Role prompts:** Add role includes before chat includes. A higher layer replaces the include list for the same key. The chat `prompt` wins over the role `prompt`; `ask` keeps its question template. On approval, a resumed plan chat receives only missing impl includes, not an impl template.

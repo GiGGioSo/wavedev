@@ -9,7 +9,7 @@ from wavedev.core.chats import Chat, Launch
 from wavedev.core.config import deep_merge
 
 NAME = "omp"
-CAPS = {"ask", "plan_mode", "question_forms", "plan_capture", "busy_prompt"}
+CAPS = {"ask", "plan_mode", "question_forms", "plan_capture", "busy_prompt", "revise_plan"}
 
 
 def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:

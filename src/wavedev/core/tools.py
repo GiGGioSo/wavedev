@@ -20,11 +20,13 @@ _TOOLS = {
     "question": ("Read the current question or screen for a chat.", {"target": _STRING}, {}),
     "ask": ("Ask a chat a question in a read-only fork of its session; its live chat is untouched.",
             {"target": _STRING, "question": _STRING}, {}),
-    "send": ("Send text, saved review findings alone, or a guide update followed by an optional note.",
+    "send": ("Send text, saved review findings, a guide update with an optional note, or plan revision feedback.",
              {"target": _STRING | {"description": "Chat or guide ID."}},
-             {"text": _STRING | {"description": "Message, or note appended to a guide update."},
+             {"text": _STRING | {"description": "Message, guide update note, or plan revision feedback."},
               "findings": _STRING | {"description": "Review ID; do not combine with other send modes."},
-              "guide_update": {"type": "boolean", "description": "Send the guide diff and reasons, then optional text."}}),
+              "guide_update": {"type": "boolean", "description": "Send the guide diff and reasons, then optional text."},
+              "revise_plan": {"type": "boolean", "description": "Use text as feedback on a pending plan without "
+                             "approving it. Do not combine with findings or guide_update."}}),
     "record_change": ("Record a guide or index change. Use amend for guide edits and index for index edits.",
                       {"kind": {"type": "string", "enum": list(history.KINDS)}, "guides": _STRINGS, "why": _STRING},
                       {"question": _STRING, "split_from": _STRING, "merged_into": _STRING}),
@@ -44,7 +46,9 @@ _TOOLS = {
     "review": ("Review completed guides.", {"guides": _STRINGS},
                {"route": {"type": "string", "enum": list(reviews.ROUTES)}}),
     "when": ("Run a wavedev command once a guide condition matches.",
-             {"guides": _STRINGS, "event": _STRING, "run": _STRINGS}, {}),
+             {"guides": _STRINGS, "event": _STRING,
+              "run": _STRINGS | {"description": "Public wavedev subcommand followed by separate argument tokens, "
+                                               "without the wavedev prefix."}}, {}),
     "triggers": ("List active triggers.", {}, {}),
     "cancel_trigger": ("Cancel an active trigger.", {"id": _COUNT}, {}),
     "prune": ("Close selected chats, or only workers of done guides and finished reviewers when omitted.",
@@ -192,11 +196,21 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
         case "ask":
             return chats.ask(wave, args["target"], args["question"])
         case "send":
+            guide_update = args.get("guide_update", False)
+            revise_plan = args.get("revise_plan", False)
+            text = args.get("text")
             if "findings" in args:
-                if "text" in args or args.get("guide_update"):
+                if revise_plan:
+                    raise WavedevError("findings cannot be combined with revise_plan=true")
+                if text is not None or guide_update:
                     raise WavedevError("findings cannot be combined with text or guide_update=true")
                 return reviews.send(wave, args["target"], args["findings"], caller)
-            return chats.send(wave, args["target"], args.get("text"), caller, guide_update=args.get("guide_update", False))
+            if revise_plan:
+                if guide_update:
+                    raise WavedevError("guide_update=true cannot be combined with revise_plan=true")
+                if not text or not text.strip():
+                    raise WavedevError("plan revision requires non-empty feedback text")
+            return chats.send(wave, args["target"], text, caller, guide_update=guide_update, revise_plan=revise_plan)
         case "record_change":
             question = None
             if "question" in args:

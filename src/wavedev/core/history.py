@@ -285,9 +285,12 @@ def record(wave, kind, guides: list[str], why: str, by: dict, question: dict | N
             if not all(gid in latest and latest[gid]["why"] is None for gid in gids):
                 raise WavedevError("no changes to record")
             unresolved = {latest[gid]["id"]: latest[gid] for gid in gids}
-            for row in unresolved.values():
+            for change_id, row in unresolved.items():
                 result = _resolve(wave, row, why, kind=kind, by=by, question=question,
                                   split_from=split_from, merged_into=merged_into)
+                unresolved[change_id] = result
+            if len(unresolved) > 1:
+                return result | {"resolved": list(unresolved.values())}
             return result
         prior = _prior_ids(wave, previous)
         after = _commit(wave, f"{kind}: {', '.join(gids)}")

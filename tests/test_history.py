@@ -1,8 +1,9 @@
+import json
 import subprocess
 
 import pytest
 
-from wavedev.core import WavedevError, events, history, store
+from wavedev.core import WavedevError, events, history, store, tools
 from wavedev.core.wave import create, load_guides
 
 
@@ -87,8 +88,29 @@ def test_record_resolves_caught_drift_and_refuses_empty_change(wave):
     expected = (drift["id"], "amend", "API returns 409", {"chat": "planner"}, question)
     fields = ("id", "kind", "why", "by", "question")
     assert tuple(entry[k] for k in fields) == tuple(history.changes(wave, "01")[-1][k] for k in fields) == expected
+    assert "resolved" not in entry
     with pytest.raises(WavedevError):
         history.record(wave, "amend", ["01"], "again", {"user": True})
+
+
+def test_record_change_tool_returns_all_resolved_rows_without_persisting_batch(wave):
+    edits = [wave / "01_auth.md", wave / "02_api.md"]
+    for path in edits:
+        path.write_text("original\n")
+    history.record(wave, "add", ["01", "02"], "Initial scope", {"user": True})
+
+    pending = []
+    for path in edits:
+        path.write_text("revised\n")
+        pending.append(_drift(wave)[-1])
+    reason = "The endpoint contract changed"
+    result = json.loads(tools.call(wave, "record_change",
+                                  {"kind": "amend", "guides": ["02", "01"], "why": reason}, None))
+    expected = [row | {"kind": "amend", "why": reason, "by": {"user": True}} for row in reversed(pending)]
+    assert result == expected[-1] | {"resolved": expected}
+    changes = json.loads(tools.call(wave, "changes", {}, None))
+    assert changes[-2:] == expected[::-1]
+    assert all("resolved" not in row for row in store.read_jsonl(wave / ".wavedev/changes.jsonl"))
 
 
 def test_record_refuses_unwritable_front_matter_and_unknown_versions(wave):

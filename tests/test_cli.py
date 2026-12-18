@@ -3,13 +3,16 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
+from io import StringIO
 from pathlib import Path
 
 import pytest
 
 from wavedev import cli
-from wavedev.core import chats, guides, store
+from wavedev.core import WavedevError, chats, guides, store, tools
 from wavedev.core import wave as wave_mod
 
 
@@ -235,6 +238,7 @@ def test_cli_worker_lifecycle(wave, fake_frontend, capsys, ready_chat):
     assert run("peek", worker) == 1
     assert "empty" in capsys.readouterr().err
     (wave / "01_task.md").write_text("New scope\n")
+    assert run("record_change", "amend", "01", "--why", "Clarify the scope") == 0
     assert run("send", "01", "--guide-update", "one note") == 0
     frontend = fake_frontend()
     pane, = frontend["panes"].values()
@@ -254,6 +258,97 @@ def test_cli_worker_lifecycle(wave, fake_frontend, capsys, ready_chat):
     reopened, = [p for p in fake_frontend()["panes"].values() if p["alive"]]
     assert reopened["chat"] == worker and store.read_json(record)["status"] == "idle"
     assert run("reopen", worker) == 1
+
+
+@pytest.mark.parametrize("by_tool", [False, True], ids=["send", "tool"])
+def test_explicit_revision_delivers_feedback_without_approving(wave, fake_frontend, ready_chat, monkeypatch, capsys,
+                                                              by_tool):
+    def run(*args):
+        return cli.main(["--wave", str(wave), *args])
+
+    (wave / "01_task.md").touch()
+    cid, = chats.start_guides(wave, ["01"], None)
+    env = ready_chat(cid)
+    session = chats.read(wave, cid)["session"]
+    chats.hook("fake", "plan.proposed", '{"plan":"Draft A"}', env)
+    seen = guides.load_state(wave, "01")["seen"]
+    assert run("send", "01", "try again") == 1
+    with monkeypatch.context() as worker:
+        worker.setenv("WAVEDEV_CHAT", cid)
+        assert run("send", "01", "--revise-plan", "unauthorized feedback") == 1
+        assert "plan cannot call send" in capsys.readouterr().err
+    capsys.readouterr()
+
+    caller = None
+    if by_tool:
+        caller = chats.start_chat(wave, "planner")["id"]
+        monkeypatch.setenv("WAVEDEV_CHAT", caller)
+        monkeypatch.setenv("WAVEDEV_WAVE", str(wave))
+    feedback = " \t/refine the rollback step\n\nAdd a verification command. "
+    mailbox = wave / ".wavedev/local/run" / cid / "plan-revision.json"
+
+    def consume_revision():
+        deadline = time.monotonic() + 2
+        while (request := store.read_json(mailbox, None)) is None:
+            if time.monotonic() >= deadline:
+                pytest.fail("the harness did not receive a revision request")
+            time.sleep(.01)
+        assert request["launch"] == env["WAVEDEV_LAUNCH"] and request["session"] == session
+        assert request["feedback"] == f"Plan revision feedback:\n\n{feedback.strip()}"
+        chats.hook("fake", "chat.prompt", json.dumps({"prompt": request["feedback"]}), env)
+        chats.hook("fake", "plan.proposed", '{"plan":"Draft B"}', env)
+        request_id = request["request_id"]
+        store.replace_file(mailbox.with_name(f"plan-revision-{request_id}.receipt"), request_id.encode())
+
+    monkeypatch.setattr(chats, "_SUBMIT_WAITS", (2,))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        harness = pool.submit(consume_revision)
+        if by_tool:
+            monkeypatch.setattr(sys, "stdin", StringIO(json.dumps({
+                "target": "01", "text": feedback, "revise_plan": True,
+            })))
+            code = cli.main(["tool", "send", "--json"])
+        else:
+            code = run("send", "01", "--revise-plan", feedback)
+        harness.result(timeout=3)
+    output = capsys.readouterr()
+    assert code == 0, output
+    assert (json.loads(output.out) if by_tool else output.out.strip()) == (
+        {"ok": True, "text": cid} if by_tool else cid)
+    record = chats.read(wave, cid)
+    assert (record["session"], record["role"], record["status"]) == (session, "plan", "waiting")
+    assert record["question"] == {"kind": "plan", "text": "Draft B"}
+    state = guides.load_state(wave, "01")
+    assert state["phase"] == "plan" and state["seen"] == seen
+    assert state["seen"]["plan_approved"] is state["seen"]["impl_start"] is None
+    assert not (wave / ".wavedev/plans/01.md").exists()
+    events = store.read_jsonl(wave / ".wavedev/events.jsonl")
+    assert not any(event["name"] == "plan.approved" for event in events)
+    assert [(event["chat"], event["data"]) for event in events if event["name"] == "message.sent"] == [
+        (cid, {"by": caller, "confirmed": True, "revise_plan": True})]
+    pane = fake_frontend()["panes"][chats.handle(wave, cid)]
+    assert pane["typed"] == pane["keys"] == []
+
+
+@pytest.mark.parametrize(("tail", "error"), [
+    (["note", "--revise-plan", "feedback"], "--revise-plan takes its own feedback"),
+    (["--revise-plan", "feedback", "note"], "--revise-plan takes its own feedback"),
+    (["--revise-plan", " \t"], "plan revision requires non-empty feedback text"),
+])
+def test_cli_rejects_invalid_revision_feedback(wave, capsys, tail, error):
+    assert cli.main(["--wave", str(wave), "send", "missing", *tail]) == 1
+    assert error in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("options", "error"), [
+    ({}, "plan revision requires non-empty feedback text"),
+    ({"text": " \n\t"}, "plan revision requires non-empty feedback text"),
+    ({"text": "change this", "findings": "R1"}, "findings cannot be combined with revise_plan=true"),
+    ({"text": "change this", "guide_update": True}, "guide_update=true cannot be combined with revise_plan=true"),
+])
+def test_revision_tool_validates_feedback_before_target_lookup(wave, options, error):
+    with pytest.raises(WavedevError, match=error):
+        tools.call(wave, "send", {"target": "missing", "revise_plan": True} | options, None)
 
 
 def test_start_overrides_and_resolved_config(wave, capsys):
@@ -394,11 +489,15 @@ def test_doctor_reports_missing_binaries_and_codex_hook_trust(tmp_path, monkeypa
 def test_trigger_cli_preserves_child_arguments_and_refuses_chat_shell(wave, monkeypatch, capsys):
     (wave / "01_task.md").touch()
     prefix = ["--wave", str(wave)]
+    assert cli.main([*prefix, "when", "01", "done", "--", "review 04 05"]) == 1
+    assert '["review", "04", "05"]' in capsys.readouterr().err
+    assert cli.main([*prefix, "when", "01", "done", "--", "typo"]) == 1
+    assert "unknown public wavedev command: typo" in capsys.readouterr().err
     assert cli.main([*prefix, "when", "01", "done", "--", "_handoff", "--pid", "42"]) == 1
     assert "internal commands" in capsys.readouterr().err
-    assert cli.main([*prefix, "when", "01", "done", "--", "review", "01", "--route", "each"]) == 0
+    assert cli.main([*prefix, "when", "01", "done", "--", "review", "04", "05", "--route", "each"]) == 0
     trigger = json.loads(capsys.readouterr().out)
-    assert trigger["run"] == ["review", "01", "--route", "each"]
+    assert trigger["id"] == 1 and trigger["run"] == ["review", "04", "05", "--route", "each"]
     assert cli.main([*prefix, "triggers"]) == 0
     assert json.loads(capsys.readouterr().out) == [trigger]
     shell = [*prefix, "when", "01", "done", "--sh", "echo hello"]

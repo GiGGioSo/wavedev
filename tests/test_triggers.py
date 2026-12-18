@@ -54,6 +54,24 @@ def test_manager_tool_cannot_schedule_shell(wave):
     assert not triggers.list_triggers(wave)
 
 
+def test_tool_validates_only_public_trigger_command_token(wave):
+    _guides(wave, "01")
+    manager = chats.start_chat(wave, "manager")["id"]
+    condition = {"guides": ["01"], "event": "done"}
+    for run, error in [
+        (["review 04 05"], r'\["review", "04", "05"\]'),
+        (["typo"], "unknown public wavedev command: typo"),
+        (["_handoff"], "cannot trigger internal commands"),
+    ]:
+        with pytest.raises(WavedevError, match=error):
+            tools.call(wave, "when", condition | {"run": run}, manager)
+    assert not triggers.list_triggers(wave)
+
+    for number, run in enumerate((["review", "04", "05"], ["skills", "path"]), start=1):
+        trigger = json.loads(tools.call(wave, "when", condition | {"run": run}, manager))
+        assert trigger["id"] == number and trigger["run"] == run and trigger["by"] == manager
+
+
 def test_multi_guide_drop_and_one_shot_under_concurrency(wave):
     _guides(wave, "01", "02", "03")
     trigger = triggers.add(wave, ["01", "02", "03"], "done", sh=":")

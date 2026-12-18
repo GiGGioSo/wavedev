@@ -75,6 +75,10 @@ Choose `isolation` before starting a guide; it also applies during planning. See
 for worktree, commit and patch rules. Disable `share_transcripts` to ignore transcripts in wave
 Git, or disable `transcripts` to turn off export.
 
+`notify.events` accepts case-sensitive globs for status messages and manager notices.
+`notify.manager = false` pauses delivery to the manager without consuming its notice cursor.
+It does not disable frontend status or outbound handlers. See `wavedev docs triggers` for delivery behavior.
+
 ## Environment variables
 
 Use `__` for nested keys, e.g. `WAVEDEV_COMMIT__INSTRUCT=false` or `WAVEDEV_PROFILE=fast`.

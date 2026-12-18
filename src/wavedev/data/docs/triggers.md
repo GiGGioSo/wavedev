@@ -5,7 +5,8 @@ Schedule one wavedev action with when, or configure recurring outbound shell han
 ## One-shot commands
 
 Use `wavedev when GUIDE ... EVENT -- COMMAND ...` before the expected event.
-The arguments after `--` are a wavedev subcommand, not shell text. Omit the `wavedev` prefix.
+The first token after `--` is a public wavedev subcommand, followed by separate argument tokens.
+Omit the `wavedev` prefix. Do not quote the entire command as one argument.
 For example, start guide 03 once guides 01 and 02 are both done:
 
 ```sh
@@ -19,7 +20,8 @@ The planner or manager can register the same action with the `when` tool:
 {"guides": ["01", "02"], "event": "guide.done", "run": ["start", "03"]}
 ```
 
-`run` is an argument list. A pipeline or shell redirection is not interpreted.
+For `run`, use `["review", "04", "05"]`, not `["review 04 05"]`. wavedev checks the first
+token at registration; it does not validate the child command's arguments or interpret shell syntax.
 Use `wavedev cancel_trigger ID` to remove a pending action by its numeric ID.
 A match consumes the trigger before dispatch. Failure does not put it back on the list.
 
@@ -70,5 +72,19 @@ its guide ID, empty if absent. `WAVEDEV_EVENT_CHAT` identifies the event's chat 
 `WAVEDEV_CHAT` identifies the caller, not the source of the event. An agent's `run` trigger
 retains that agent's identity and role restrictions. Shell actions do not inherit chat identity.
 
-`trigger.fired` signals dispatch, not successful completion. Check `trigger.failed` and
-`.wavedev/local/triggers.log` for errors. Handler output goes to `.wavedev/local/handlers.log`.
+`trigger.fired` signals dispatch, not successful completion. Check `wavedev status` or
+`wavedev events` for the expected outcome, and `trigger.failed` and `.wavedev/local/triggers.log`
+for errors. Handler output goes to `.wavedev/local/handlers.log`.
+
+## Manager notices
+
+By default, guide and review completion and trigger dispatch or failure produce `[wavedev]`
+notices. wavedev uses a local cursor to deliver matching events from the wave's event log in order.
+Events already pending when delivery scans can share one message; there is no fixed batching window.
+Frontend status and outbound handlers work independently of manager delivery.
+
+Notices wait for the manager to be live, ready and idle. If blocked before paste, they stay pending
+until a later matching event or the manager's next start or idle event wakes delivery.
+wavedev does not dismiss a prompt. If paste may have begun but submission cannot
+be confirmed, wavedev logs the attempted sequence numbers in `.wavedev/local/handlers.log` and
+advances the cursor without re-pasting. Inspect `wavedev peek manager` before intervening.

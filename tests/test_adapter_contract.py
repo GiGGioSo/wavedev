@@ -30,7 +30,9 @@ def chat(tmp_path):
 def test_harness_contract(name, chat):
     adapter = harness(name)
     assert adapter.NAME == name
-    assert adapter.CAPS <= {"preset_session", "ask", "plan_mode", "question_forms", "plan_capture", "mcp", "busy_prompt"}
+    assert adapter.CAPS <= {
+        "preset_session", "ask", "plan_mode", "question_forms", "plan_capture", "mcp", "busy_prompt", "revise_plan",
+    }
     if "preset_session" in adapter.CAPS:
         chat.session = "00000000-0000-0000-0000-000000000000"
     launched = adapter.launch(chat, "start", "hello")

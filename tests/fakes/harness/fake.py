@@ -4,7 +4,7 @@ from pathlib import Path
 from wavedev.core.chats import Launch
 
 NAME = "fake"
-CAPS = {"preset_session", "ask"}
+CAPS = {"preset_session", "ask", "revise_plan"}
 
 
 def launch(chat, mode, prompt):

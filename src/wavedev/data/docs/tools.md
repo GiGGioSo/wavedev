@@ -6,6 +6,8 @@ Use the attached tools for your role to coordinate a wave, finish a guide or sub
 
 Both coordination roles have the following tools. Use the attached tool schemas for argument names;
 CLI flags are not tool arguments. In omp the read-only `ask` tool is called `wavedev_ask`.
+If the attached tools disappear, ask the user to exit the affected chat and run `wavedev reopen <chat>`
+(or `wavedev open <chat>` in a terminal). Do not reconstruct caller settings or substitute shell commands.
 
 - `docs`: list bundled pages, read a page or search sections before guessing behavior.
 - `config`: inspect merged wave settings, optionally for a guide. Check resolved role models before launch.
@@ -45,16 +47,21 @@ wave profile changes while the guide's worktree exists. See `profiles` for examp
 
 ## Planner and manager: send versus impl
 
-`send` takes a target and one of three modes:
+`send` takes a target and one of four modes:
 
 - `text` alone answers a normal question or sends a note.
 - `findings` alone relays a review's saved section; pass the review ID.
 - `guide_update: true` refreshes a behind worker. Optional `text` follows the guide diff
-  and reasons in the same message.
+  and reasons in the same message. If any included change has no reason, nothing is sent.
+  Supply a reason for each listed change with `why` or `record_change` before retrying.
+- `revise_plan: true` with nonblank `text` sends feedback to a live worker waiting on a plan.
+  Only omp with the updated wavedev extension supports this. It leaves the plan unapproved
+  and does not type into the pane or resume the worker.
 
-`send` dismisses open question forms but refuses pending plans and permissions.
-Use `impl` with the guide ID only after the user approves the plan. It relaunches the
-worker to exit the plan UI. Have the user respond to permissions in the worker's terminal.
+Ordinary `send` dismisses open question forms but refuses pending plans and permissions.
+If plan feedback is uncertain, check `question` before retrying; use the worker's terminal
+on unsupported harnesses. Use `impl` with the guide ID only after the user approves the plan.
+It relaunches the worker to exit the plan UI. Have the user respond to permissions in the worker's terminal.
 
 A `.sent` event with `confirmed: false` means wavedev attempted delivery without submit
 evidence, as for a busy Claude or Codex chat or a closed chat resumed with a launch prompt.
@@ -68,12 +75,14 @@ the guide's last-sent version.
   `reopen`: resume a closed target.
 - `record_change`: record a guide or index edit with `kind` (`amend`, `add`, `split`, `merge`,
   `drop`, or `index`), guides and reason (`why`). Use `changes` to inspect history and `why`
-  to supply a missing reason.
+  to supply a missing reason. When a call resolves multiple previously recorded changes, the
+  result keeps the last entry's fields and adds `resolved` with every updated entry in order.
 - `commit_propose`, `commit`, `commits`: inspect paths, commit selected paths or adjust claims.
 - `review`: start a review of done guides. `route: "each"` routes guide sections to workers;
   the default is `none`. Send a saved section later with `send` and `findings`.
-- `when`: schedule one wavedev command via `run`. Inspect `triggers` or use `cancel_trigger` by ID.
-  Shell triggers are not chat tools.
+- `when`: schedule one public wavedev subcommand via `run`, e.g. `["review", "04", "05"]`.
+  The first token is validated at registration; omit `wavedev` and put each argument in its own
+  element. Inspect `triggers` or use `cancel_trigger` by ID. Shell triggers are not chat tools.
 
 ## Workers: report and done
 

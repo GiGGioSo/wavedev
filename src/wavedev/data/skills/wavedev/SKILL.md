@@ -9,6 +9,8 @@ description: Start or adopt a wavedev wave from an existing chat, switch or mana
 
 If `WAVEDEV_CHAT` is set, wavedev already manages this chat. Use the attached
 wavedev tools directly, not shell CLI commands. Stay within this chat's role.
+If the tools disappear, ask the user to exit this chat and run `wavedev reopen <chat>`
+(or `wavedev open <chat>` in a terminal). Don't reconstruct caller settings or substitute shell commands.
 
 ## Start or adopt a wave from an unmanaged chat
 
@@ -62,10 +64,17 @@ If the planner isn't running interactively, tell the user to run `wavedev open p
 | `wavedev send TARGET TEXT ...` | Send a message; not a response to a pending plan or permission prompt. |
 | `wavedev send TARGET --findings REVIEW` | Send saved review findings without additional text. |
 | `wavedev send TARGET [TEXT ...] --guide-update` | Send a guide update with an optional note in one message. |
+| `wavedev send TARGET --revise-plan "FEEDBACK"` | Give a live omp worker feedback on its pending plan without approving it; requires the updated extension. |
 
 Choose worktree isolation before `wavedev start`: the worker plans there from its first launch.
-Approve in the harness, or use `wavedev impl GUIDE` after approval to leave the plan UI.
+Record nonblank reasons with `record_change` or `why` before sending a guide update.
+Use explicit revision only for plan feedback. On unsupported harnesses, have the user give feedback
+in the worker's terminal. Approve in the harness, or use `wavedev impl GUIDE` only after user approval.
+Leave permission prompts to the user in the worker's terminal.
 When a `.sent` event says `confirmed: false`, do not assume the harness accepted the prompt.
+
+For wavedev command triggers, pass separate tokens, e.g. `wavedev when 01 done -- review 01`.
+Check `status` or `events` after `trigger.fired`; dispatch is not successful completion.
 
 Shell triggers (`wavedev when <guides> <event> --sh "<cmd>"`) run unattended
 outside the harness sandbox. Only a human at the CLI may register them.

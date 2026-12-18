@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from hashlib import sha256
@@ -14,6 +15,30 @@ def local_error(wave: Path, message: str) -> None:
             stream.write(f"{datetime.now(UTC).isoformat()} {message!r}\n")
     except OSError:
         pass
+
+
+def _notice_error(wave, message):
+    try:
+        with (store.wavedev_dir(wave) / "local/handlers.log").open("a", encoding="utf-8") as stream:
+            print(f"manager notice: {message}", file=stream)
+    except OSError:
+        local_error(wave, f"manager notice: {message}")
+
+
+def _last_seq(path):
+    previous = store.last_jsonl(path)
+    return previous["seq"] if previous is not None else 0
+
+
+def _seed_manager_cursor(wave, directory, previous_seq):
+    try:
+        manager = store.read_json(directory / "wave.json")["manager"]
+        if manager:
+            local = store.read_json(directory / "local/handles.json", {}).get(manager, {})
+            if local.get("notified_seq") is None:
+                set_handle(wave, manager, notified_seq=previous_seq)
+    except Exception as exc:
+        _notice_error(wave, f"cannot initialize event cursor: {exc}")
 
 
 def set_handle(wave, chat, **updates):
@@ -163,17 +188,19 @@ def _record(wave, name, guide, chat, data, *, impl_entry=None, hook=False):
     """Append and apply together; caller holds the wave lock."""
     from . import triggers
 
-    path = store.wavedev_dir(wave) / "events.jsonl"
-    previous = store.last_jsonl(path)
+    directory = store.wavedev_dir(wave)
+    path = directory / "events.jsonl"
+    previous_seq = _last_seq(path)
     data = {} if data is None else data
     # Harness paths and submit text are not part of the shareable log.
     private = ("transcript_path", "prompt") if name == "chat.prompt" else ("transcript_path",)
     shared = {k: v for k, v in data.items() if k not in private}
-    event = {"seq": previous["seq"] + 1 if previous is not None else 1,
+    event = {"seq": previous_seq + 1,
              "ts": datetime.now(UTC).isoformat(), "name": name,
              "guide": guide, "chat": chat, "data": shared}
     store.append_jsonl(path, event)
     _apply(wave, name, guide, chat, data, event["ts"], event["seq"], impl_entry, hook=hook)
+    _seed_manager_cursor(wave, directory, previous_seq)
     matching = triggers.collect(wave, event)
     store.after_unlock(lambda: _dispatch(wave, event, matching))
     return event
@@ -203,38 +230,127 @@ def _dispatch(wave, event, matching):
         local_error(wave, f"event dispatch: {exc}")
 
 
-def _notify(wave, event, cfg):
+def _notice_matches(name, patterns):
+    return any(fnmatchcase(name, pattern) for pattern in patterns)
+
+
+def _manager_notice_content(event, manager):
+    return event["chat"] != manager or event["name"] not in ("chat.prompt", "chat.idle")
+
+
+def _notice_text(wave, event):
+    name, data = event["name"], event["data"]
+    detail = event["guide"]
+    if name in ("trigger.fired", "trigger.failed") and "id" in data:
+        detail = str(data["id"])
+    elif name == "guide.done" and detail:
+        detail = f"{detail} {wave / 'reports' / f'{detail}.md'}"
+        if claimed := data.get("auto_claimed"):
+            detail += " auto-claimed " + ",".join(sha[:7] for sha in claimed)
+    elif name == "review.done" and (rid := event["chat"]):
+        detail = f"{rid} {wave / 'findings' / f'{rid}.md'}"
+    return f"[wavedev] {name} {detail or ''}".rstrip()
+
+
+def _wake_manager(wave):
+    from . import runner
+
     try:
-        if not any(fnmatchcase(event["name"], pattern) for pattern in cfg["notify"]["events"]):
-            return
+        runner.wake_manager_notices(wave)
+    except Exception as exc:
+        _notice_error(wave, f"cannot start delivery: {exc}")
+
+
+def _notify(wave, event, cfg):
+    name = event["name"]
+    matched = _notice_matches(name, cfg["notify"]["events"])
+    ready_event = name in ("chat.idle", "chat.started")
+    if not matched and (not ready_event or not cfg["notify"]["manager"]):
+        return
+    try:
         from . import chats
 
         record = store.read_json(store.wavedev_dir(wave) / "wave.json")
-        frontend = chats.load_adapter("frontend", cfg["frontend"], cfg, wave)
-        name, data = event["name"], event["data"]
-        detail = event["guide"]
-        if name in ("trigger.fired", "trigger.failed") and "id" in data:
-            detail = str(data["id"])
-        elif name == "guide.done" and detail:
-            detail = f"{detail} {wave / 'reports' / f'{detail}.md'}"
-            if claimed := data.get("auto_claimed"):
-                detail += " auto-claimed " + ",".join(sha[:7] for sha in claimed)
-        elif name == "review.done" and (rid := event["chat"]):
-            detail = f"{rid} {wave / 'findings' / f'{rid}.md'}"
-        text = f"[wavedev] {name} {detail or ''}".rstrip()
-        if "type" in frontend.CAPS and cfg["notify"]["manager"] and record["manager"]:
-            try:
-                local = chats._local(wave, record["manager"])
-                handle = local.get("handle")
-                if (handle and local.get("frontend", cfg["frontend"]) == cfg["frontend"]
-                        and frontend.alive(handle) and chats.read(wave, record["manager"])["status"] != "waiting"):
-                    frontend.type_text(handle, text)
-            except Exception as exc:
-                local_error(wave, f"manager notice: {exc}")
-        if "status" in frontend.CAPS:
-            frontend.status(chats.resolve_session_name(wave, cfg).replace("{wave}", record["id"]), text)
+        manager = record["manager"]
+        if manager and cfg["notify"]["manager"] and (
+            (matched and _manager_notice_content(event, manager)) or (ready_event and event["chat"] == manager)
+        ):
+            _wake_manager(wave)
+        if matched:
+            frontend = chats.load_adapter("frontend", cfg["frontend"], cfg, wave)
+            if "status" in frontend.CAPS:
+                frontend.status(chats.resolve_session_name(wave, cfg).replace("{wave}", record["id"]),
+                                _notice_text(wave, event))
     except Exception as exc:
         local_error(wave, f"notice: {exc}")
+
+
+def drain_manager_notices(wave):
+    from . import chats
+
+    directory = store.wavedev_dir(wave)
+    metadata = directory / "wave.json"
+    manager = store.read_json(metadata)["manager"]
+    if not manager:
+        return
+    path = directory / "events.jsonl"
+    with ExitStack() as send_lock:
+        try:
+            send_lock.enter_context(chats._delivery_lock(wave, manager, blocking=False))
+        except BlockingIOError:
+            return
+        while True:
+            with store.lock(wave):
+                cfg = config.resolve(wave)
+                local = chats._local(wave, manager)
+                pane, cursor = local.get("handle"), local.get("notified_seq")
+                if (store.read_json(metadata)["manager"] != manager or not cfg["notify"]["manager"]
+                        or cursor is None or not pane or not local.get("launch")
+                        or local.get("starting") or local.get("respawn")):
+                    send_lock.close()
+                    return
+                tail = _last_seq(path)
+                if cursor >= tail or (record := chats.read(wave, manager))["status"] != "idle":
+                    # Append/wake either preceded this check or can acquire the released send lock.
+                    send_lock.close()
+                    return
+
+            patterns = cfg["notify"]["events"]
+            batch = [event for event in store.read_jsonl(path)
+                     if cursor < event["seq"] <= tail and _manager_notice_content(event, manager)
+                     and _notice_matches(event["name"], patterns)]
+            ready, uncertain = True, False
+            if batch:
+                frontend = chats._frontend(wave, cfg, local)
+                ready = "type" in frontend.CAPS and frontend.alive(pane)
+                if ready:
+                    text = "\n".join(_notice_text(wave, event) for event in batch)
+                    try:
+                        chats._live_delivery(wave, manager, frontend, local, record, None, text, idle_only=True)
+                    except chats.UncertainDelivery as exc:
+                        uncertain = True
+                        seqs = ", ".join(str(event["seq"]) for event in batch)
+                        _notice_error(wave, f"uncertain delivery for event seqs {seqs}: {exc}; "
+                                      "inspect with wavedev peek manager")
+                    except WavedevError:
+                        ready = False  # Refused before paste; leave the rows pending.
+
+            with store.lock(wave):
+                if not ready:
+                    # A wake while checking the frontend or attempting paste may have lost the lock race.
+                    if _last_seq(path) > tail:
+                        continue
+                    send_lock.close()
+                    return
+                if store.read_json(metadata)["manager"] != manager:
+                    send_lock.close()
+                    return
+                set_handle(wave, manager, notified_seq=tail)
+                if uncertain:
+                    send_lock.close()
+                    if _last_seq(path) > tail:
+                        store.after_unlock(lambda: _wake_manager(wave))
+                    return
 
 
 def emit(wave: Path, name: str, guide: str | None = None, chat: str | None = None,

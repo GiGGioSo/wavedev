@@ -129,9 +129,11 @@ With `frontend = "none"`, use `wavedev open planner` or `wavedev open 02` to run
 
 **Progress.** A guide’s phase (`todo`, `plan`, `impl`, `done`) is separate from its chat’s activity (`working`, `waiting`, `idle`, `exited`). An idle worker may still have work left. To finish, it submits a report and calls `done`. wavedev checks its commits or saves a patch, depending on configuration.
 
-**Questions.** You can answer a worker directly or ask the planner to read the question in context and draft a reply for your approval. `wavedev send` refuses pending plan and permission prompts. For live sends, wavedev checks that the harness accepted the message when it can; the send event marks a best-effort attempt as unconfirmed.
+**Questions.** You can answer a worker directly or ask the planner to read the question in context and draft a reply. Ordinary `wavedev send` refuses pending plans and permissions. If a send is marked unconfirmed, check the worker before assuming it arrived.
 
-**Changes to the plan.** Edit a guide yourself or revise it with the planner. `behind v1→v2` means wavedev last sent version 1 and the guide is now at version 2. `wavedev changes 02` lists the change history. `wavedev send 02 "Focus on the new edge case" --guide-update` sends the diff, reason and optional note as one message.
+**Plan feedback.** With the updated omp extension, `wavedev send 01 --revise-plan "Add a rollback check"` sends feedback to a live worker’s pending plan without approving it. For other harnesses, revise in the worker’s terminal. Permission prompts always go to the user.
+
+**Changes to guides.** Edit a guide yourself or revise it with the planner. `behind v1→v2` means wavedev last sent version 1 and the guide is now at version 2. Record the reason with `record_change`, or use `wavedev changes 02` and `wavedev why` to fill in missing reasons. `wavedev send 02 "Focus on the new edge case" --guide-update` sends the diff, reasons and optional note as one message; it refuses to send any of it while an included change has no reason.
 
 **Git isolation.** Workers share your checkout by default (`none`). Before starting a guide, you can give the whole wave a shared worktree (`wave`) or each guide its own branch and worktree (`guide`). Its worker plans and implements in that directory; approving a plan in the harness normally keeps the same chat running. Nothing merges back automatically. The guides have their own version history in `.wavedev/history.git`, separate from the project’s commits.
 
@@ -143,7 +145,7 @@ Concurrent guides in one checkout can auto-claim each other's commits at `done`.
 wavedev when 01 02 done -- review 01 02 --route each
 ```
 
-This runs once, when both guides are done. For recurring actions such as notifications, use [event handlers](https://github.com/GiGGioSo/wavedev/blob/main/src/wavedev/data/docs/triggers.md) or read `.wavedev/events.jsonl`. Only configure trusted `[[on]]` commands: they run outside the agent sandbox.
+This dispatches once, when both guides are done. Check `wavedev status` or `wavedev events` to see what happened; firing does not establish success. For recurring actions, see [triggers, event handlers and manager notices](https://github.com/GiGGioSo/wavedev/blob/main/src/wavedev/data/docs/triggers.md). Only configure trusted `[[on]]` commands: they run outside the agent sandbox.
 
 ## Configuration
 

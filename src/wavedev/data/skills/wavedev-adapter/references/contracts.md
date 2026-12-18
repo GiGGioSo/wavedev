@@ -56,7 +56,7 @@ from pathlib import Path
 from wavedev.core.chats import Chat, Launch
 
 NAME = "<name>"  # Checked on PATH by `wavedev doctor`
-CAPS = {"preset_session", "ask", "plan_mode", "question_forms", "plan_capture", "mcp", "busy_prompt"}  # Declare only supported caps
+CAPS = {"preset_session", "ask", "plan_mode", "question_forms", "plan_capture", "mcp", "busy_prompt", "revise_plan"}  # Declare only supported caps
 
 def launch(chat: Chat, mode: str, prompt: str | None) -> Launch: ...
 def translate(native: str, payload: dict, chat: Chat) -> list[dict]: ...
@@ -98,6 +98,10 @@ def doctor() -> list[str]: ...   # Replaces the default `shutil.which(NAME)` che
 
 `busy_prompt` means a busy chat can submit immediately and emit `chat.prompt` with the submitted text.
 Without that capability, core attempts a busy send once and records it as unconfirmed.
+
+`revise_plan` means the running harness can answer a pending native plan review with feedback, **without approval** or terminal input. No additional Python method is required. Core atomically publishes `plan-revision.json` under `.wavedev/local/run/<chat>/`. It contains `launch`, `session`, `request_id` (32 lowercase hex characters), `feedback` (the exact text to submit), and `created_at_ms` and `expires_at_ms` (Unix milliseconds).
+
+Read only a regular, non-symlink request file. Accept an unexpired request at most once, only for the matching launch and session and the native review that was open when the request was created. Once the harness observes both that it chose native refinement and that the exact feedback began as a user message, atomically write `plan-revision-<request_id>.receipt` in the same directory with just the request ID, before the deadline. The sender removes both files. Keep the native review ID and feedback out of shared events; keep ordinary plan and permission hooks unchanged.
 
 ---
 

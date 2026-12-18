@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import sys
+from functools import cache
 from importlib.resources import as_file, files
 from itertools import takewhile
 from pathlib import Path
@@ -305,15 +306,17 @@ class _VersionAction(argparse.Action):
         parser.exit()
 
 
-def main(argv=None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
+def _build_parser() -> tuple[argparse.ArgumentParser, frozenset[str]]:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--wave", metavar="PATH", default=argparse.SUPPRESS)
     parser = argparse.ArgumentParser(prog="wavedev", parents=[common])
     parser.add_argument("-V", "--version", action=_VersionAction)
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    public = set()
 
     def command(name, help, **kwargs):
+        public.add(name)
+        public.update(kwargs.get("aliases", ()))
         return commands.add_parser(name, parents=[common], help=help, **kwargs)
 
     command("status", "show wave and guide state").add_argument("--all", action="store_true")
@@ -367,7 +370,8 @@ def main(argv=None) -> int:
     review.add_argument("guides", nargs="+")
     review.add_argument("--route", choices=reviews.ROUTES, default="none")
     command("findings", "submit the current review's findings from stdin")
-    when = command("when", "register a one-shot trigger")
+    when = command("when", "register a one-shot trigger",
+                   epilog="Pass an argv after --, one argument per token: -- review 04 05")
     when.add_argument("condition", nargs="+", metavar="GUIDE ... EVENT")
     when.add_argument("--sh", default=argparse.SUPPRESS)
     command("triggers", "list triggers")
@@ -395,10 +399,12 @@ def main(argv=None) -> int:
     ask = command("ask", "ask a question in a read-only fork of a chat")
     ask.add_argument("target")
     ask.add_argument("question", nargs="+")
-    send = command("send", "send text, review findings, or a guide update with an optional note")
+    send = command("send", "send text, review findings, a guide update, or plan revision feedback")
     mode = send.add_mutually_exclusive_group()
     mode.add_argument("--findings", metavar="REVIEW", default=argparse.SUPPRESS)
     mode.add_argument("--guide-update", action="store_true")
+    mode.add_argument("--revise-plan", dest="revision_feedback", metavar="TEXT", default=argparse.SUPPRESS,
+                      help="send feedback on a pending plan without approving it")
     send.add_argument("target")
     send.add_argument("text", nargs="*", default=argparse.SUPPRESS)
     change = command("record_change", "record a guide or index change")
@@ -431,6 +437,17 @@ def main(argv=None) -> int:
     hook.add_argument("native")
     command("mcp", "serve chat tools over stdio").add_argument("--chat", required=True)
     command("migrate", "upgrade this wave's state files to the current schema")
+    return parser, frozenset(public)
+
+
+@cache
+def public_commands() -> frozenset[str]:
+    return _build_parser()[1]
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    parser, _ = _build_parser()
     args, extra = parser.parse_known_args(argv)
     if extra:
         # argparse stops a '*' positional at an option (send NN --guide-update NOTE).
@@ -551,7 +568,12 @@ def main(argv=None) -> int:
                     params = _start_args(args)
                 if name == "findings":
                     params["text"] = sys.stdin.read()
-                if name in ("send", "why") and "text" in params:
+                if name == "send" and "revision_feedback" in params:
+                    if "text" in params:
+                        raise WavedevError("--revise-plan takes its own feedback; do not include a positional note")
+                    params["text"] = params.pop("revision_feedback")
+                    params["revise_plan"] = True
+                elif name in ("send", "why") and "text" in params:
                     params["text"] = " ".join(params["text"])
                 if name == "ask":
                     params["question"] = " ".join(params["question"])

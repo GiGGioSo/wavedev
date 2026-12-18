@@ -35,6 +35,18 @@ def spawn(wave: Path, event: dict, *, run: list[str] | None = None, sh: str | No
                          start_new_session=True)
 
 
+def wake_manager_notices(wave: Path):
+    wave = wave.resolve()
+    repo = git.repo(wave)
+    env = os.environ | {"WAVEDEV_WAVE": str(wave), "WAVEDEV_REPO": str(repo)}
+    for key in ("WAVEDEV_CHAT", "WAVEDEV_LAUNCH", "WAVEDEV_EVENT", "WAVEDEV_EVENT_CHAT", "WAVEDEV_GUIDE"):
+        env.pop(key, None)
+    argv = [sys.executable, "-P", "-m", "wavedev.core.runner", "--manager-notices", str(wave)]
+    with (store.wavedev_dir(wave) / "local/handlers.log").open("ab") as output:
+        return subprocess.Popen(argv, cwd=repo, env=env, stdin=subprocess.DEVNULL,
+                                stdout=output, stderr=output, start_new_session=True)
+
+
 def _wait():
     from . import events
 
@@ -53,4 +65,9 @@ def _wait():
 
 
 if __name__ == "__main__":
-    _wait()
+    if sys.argv[1] == "--manager-notices":
+        from . import events
+
+        events.drain_manager_notices(Path(sys.argv[2]))
+    else:
+        _wait()

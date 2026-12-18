@@ -1,21 +1,25 @@
+import fcntl
 import json
 import os
 import shlex
 from contextlib import contextmanager
 from pathlib import Path
 
-from wavedev.core import WavedevError, chats
+from wavedev.core import WavedevError, chats, store
 
 NAME = "fake"
 CAPS = {"type", "respawn", "status", "layout", "focus"}
 
 
 @contextmanager
-def state():
+def state(*, write=True):
     path = Path(os.environ["FAKE_FRONTEND"])
-    data = json.loads(path.read_text()) if path.exists() else {"panes": {}, "status": []}
-    yield data
-    path.write_text(json.dumps(data))
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        data = json.loads(path.read_text()) if path.exists() else {"panes": {}, "status": []}
+        yield data
+        if write:
+            store.replace_file(path, json.dumps(data).encode())
 
 
 def open(session, chat_id, label, argv, cwd):
@@ -33,20 +37,21 @@ def respawn(handle, argv, cwd):
 
 
 def alive(handle):
-    with state() as data:
+    with state(write=False) as data:
         return data["panes"].get(handle, {}).get("alive", False)
 
 
 def type_text(handle, text, submit=True):
     with state() as data:
-        data["panes"][handle]["typed"].append(text)
+        pane = data["panes"][handle]
+        pane["typed"].append(text)
         if not submit:
-            pane = data["panes"][handle]
             pane["draft"] = (pane.get("draft") or "") + text
 
 
 def keys(handle, *keys):
     event = None
+    after_submit = ()
     with state() as data:
         pane = data["panes"][handle]
         pane["keys"].extend(keys)
@@ -59,16 +64,19 @@ def keys(handle, *keys):
                 prompt = pane.pop("draft")
                 pane.setdefault("submitted", []).append(prompt)
                 event = "chat.prompt", {"prompt": prompt}
+                after_submit = pane.pop("after_submit", ())
         script = Path(pane["argv"][1])
     if event:
         env = dict(shlex.split(line.removeprefix("export "))[0].split("=", 1)
                    for line in script.read_text().splitlines() if line.startswith("export WAVEDEV_"))
         name, payload = event
         chats.hook("fake", name, json.dumps(payload), env)
+        for name, payload in after_submit:
+            chats.hook("fake", name, json.dumps(payload), env)
 
 
 def capture(handle, lines):
-    with state() as data:
+    with state(write=False) as data:
         return "\n".join(data["panes"][handle]["screen"].splitlines()[-lines:])
 
 

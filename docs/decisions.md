@@ -37,7 +37,7 @@ wavedev is a bet on **generality, extensibility, and extreme user adaptation** o
 - A chat's current launch owns its session and transcript. A resume need not keep the same native session ID, and a delayed hook from an older launch must not make `ask` or transcript export use stale state.
 - wavedev moves chats forward only at the user's request. For example: “When 02 finishes, review 01 and 02 together and send each worker its findings.”
   - The manager can turn a request into a **one-shot trigger** stored in the wave (`wavedev when 02 done -- …`). Triggers are active immediately. The user can list or cancel them.
-  - Agent tools can register only wavedev commands (`run`). Shell triggers (`sh`) run unattended outside the harness sandbox, so only a human should register them with `wavedev when … --sh` outside a managed chat.
+  - Agent tools can register only wavedev commands (`run`). Check the public command name at registration so a whole command accidentally passed as one token fails before it can dispatch. Shell triggers (`sh`) run unattended outside the harness sandbox, so only a human should register them with `wavedev when … --sh` outside a managed chat.
   - The process that records the event runs the trigger. This supports explicit sequences without a workflow engine or a supervisor process.
 
 ## Roles
@@ -58,9 +58,9 @@ wavedev is a bet on **generality, extensibility, and extreme user adaptation** o
 - Worker questions reach the planner by **pull**. At the user's request, the planner checks the worker's guide, status and current question. Harness adapters provide structured questions and options where possible. If there is no recorded question, wavedev asks the frontend for the worker's screen.
 - The planner's instructions require it to draft an answer and get the user's approval before sending it. This is a rule for the planner, not an approval dialog in `send`.
   - For an open question form (`question.kind == "form"`), `send` dismisses the form and sends all answers as one message. Profiles can disable forms with `question_forms = false`. They are on by default.
-  - `send` refuses other waiting prompts, including plans and permissions. Typing into a plan review can approve it accidentally. Use `impl` for an approved plan or handle the prompt in the worker's terminal.
+  - Ordinary `send` refuses plans and permissions. Typing into a plan review can approve it accidentally. Explicit `--revise-plan` uses native refinement, not terminal input, and leaves the plan unapproved. Only omp with the updated extension supports it; elsewhere give feedback in the worker's terminal. Use `impl` only after user approval, and leave permission decisions to the user in the terminal.
   - Sends are serialized per chat and wait for the current launch to start. An ordinary live send needs evidence of submission, not just a successful paste or a status change. A best-effort attempt to a busy harness without immediate submit support, or resuming a closed chat with a launch prompt, is recorded as unconfirmed.
-- A guide edit can leave its worker behind. wavedev flags the mismatch but sends the diff and reason only on request, optionally with a note in the same message.
+- A guide edit can leave its worker behind. wavedev sends the diff, reasons and optional note only on request, and only after every included change has a reason. Keeping a reasonless snapshot is useful for audit; sending it as an instruction is not.
 
 ## Completion ("done")
 
@@ -82,7 +82,7 @@ wavedev is a bet on **generality, extensibility, and extreme user adaptation** o
 - `file.edited` is a shared event, mapped from each harness's edit tools. It records which files each guide's chats edited. Changes made through the shell are not seen.
 - Hooks are registered per launch where the harness allows it. Codex only runs hooks that the user has trusted, so `wavedev setup codex` writes them once into `~/.codex/hooks.json`, where the user trusts them once. They do nothing unless the chat is managed by wavedev (`WAVEDEV_CHAT` is set).
 - **Caller vs. event-subject env separation:** `WAVEDEV_CHAT` always identifies the *caller* running a wavedev process (enforcing role checks on mutating CLI commands), whereas `[[on]]` handlers and `sh` triggers receive `WAVEDEV_EVENT_CHAT` for the chat that emitted the event so trusted user handlers never inherit a worker's restricted role.
-- By default, guide completion, review completion, and a trigger firing or failing produce `[wavedev]` notices. They go to the frontend's status display where supported and to a live manager pane when it can receive text and is not waiting for input. Outbound handlers receive the events. The planner checks state through tools instead of receiving notices.
+- By default, guide completion, review completion, and trigger dispatch or failure produce `[wavedev]` notices. Frontend status is independent of manager delivery, and the planner checks state through tools. The manager drains ordered events from a local cursor instead of relying on the timing of individual event callbacks. Deliver only to a ready, idle manager, without dismissing prompts. Defer if blocked before paste; once paste may have happened, log uncertainty and advance rather than risk a duplicate submission.
 - Completion notices tell the manager where to read the report or findings, without requiring a lookup in wave state.
 
 ## Profiles (two levels)

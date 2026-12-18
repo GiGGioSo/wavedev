@@ -4,7 +4,9 @@ import os
 import shlex
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -320,10 +322,10 @@ def test_prune_done_and_send_reopen(wave, fake_frontend):
     assert old != chats.handle(wave, cid)
     script = Path(panes[chats.handle(wave, cid)]["argv"][1])
     assert "resume" in script.read_text() and "inspect again" in script.read_text()
-    notice = panes[chats.handle(wave, "manager")]["typed"]
-    assert len(notice) == 1 and str(wave / "reports/03.md") in notice[0]
+    assert panes[chats.handle(wave, "manager")]["typed"] == []
+    notice, = fake_frontend()["status"]
+    assert "guide.done" in notice and str(wave / "reports/03.md") in notice
     assert panes[chats.handle(wave, "planner")]["typed"] == []
-    assert fake_frontend()["status"] == notice
 
 
 def test_wrapper_runs_exit_hook_and_logs_bad_input(wave, monkeypatch):
@@ -566,3 +568,71 @@ def test_busy_harness_without_submit_hook_does_not_retry(wave, ready_chat, fake_
     pane = fake_frontend()["panes"][chats.handle(wave, cid)]
     assert pane["submitted"] == ["while working"] and pane["keys"] == ["Enter"]
     assert store.last_jsonl(wave / ".wavedev/events.jsonl")["data"]["confirmed"] is False
+
+
+@pytest.mark.parametrize("kind", [None, "form", "permission"])
+def test_revise_plan_refuses_without_a_pending_plan(wave, ready_chat, fake_frontend, kind):
+    (wave / "01_task.md").touch()
+    cid, = chats.start_guides(wave, ["01"], None)
+    ready_chat(cid)
+    if kind:
+        native(wave, cid, "chat.waiting", {"kind": kind, "question": "Waiting"})
+    with pytest.raises(WavedevError, match="no pending plan"):
+        chats.send(wave, cid, "revise it", None, revise_plan=True)
+    assert not (wave / f".wavedev/local/run/{cid}/plan-revision.json").exists()
+    pane = fake_frontend()["panes"][chats.handle(wave, cid)]
+    assert pane["typed"] == pane["keys"] == []
+
+
+def test_revise_plan_refuses_unsupported_harness(wave, fake_frontend):
+    (wave / "01_task.md").touch()
+    cid, = chats.start_guides(wave, ["01"], None, overrides={"roles.plan.harness": "claude"})
+    local = store.read_json(wave / ".wavedev/local/handles.json")[cid]
+    env = {"WAVEDEV_CHAT": cid, "WAVEDEV_WAVE": str(wave), "WAVEDEV_LAUNCH": local["launch"]}
+    chats.hook("claude", "PreToolUse", '{"tool_name":"ExitPlanMode","tool_input":{"plan":"draft"}}', env)
+    with pytest.raises(WavedevError, match="claude does not support plan revision"):
+        chats.send(wave, cid, "revise it", None, revise_plan=True)
+    assert not (wave / f".wavedev/local/run/{cid}/plan-revision.json").exists()
+    pane = fake_frontend()["panes"][chats.handle(wave, cid)]
+    assert pane["typed"] == pane["keys"] == []
+
+
+@pytest.mark.parametrize("response", ["wrong-id", "stale-session", "close-only"])
+def test_revise_plan_requires_a_current_matching_receipt(wave, ready_chat, monkeypatch, response):
+    (wave / "01_task.md").touch()
+    cid, = chats.start_guides(wave, ["01"], None)
+    ready_chat(cid)
+    native(wave, cid, "plan.proposed", {"plan": "draft"})
+    monkeypatch.setattr(chats, "_SUBMIT_WAITS", (0.6,))
+    directory = wave / f".wavedev/local/run/{cid}"
+    mailbox = directory / "plan-revision.json"
+
+    def consume():
+        tick = Event()
+        for _ in range(120):
+            try:
+                request = json.loads(mailbox.read_text())
+                break
+            except FileNotFoundError:
+                tick.wait(0.005)
+        else:
+            pytest.fail("no plan revision request")
+        if response == "stale-session":
+            native(wave, cid, "chat.session_switched",
+                   {"previous_session": request["session"], "session": "replacement"})
+        elif response == "close-only":
+            native(wave, cid, "chat.prompt", {})
+        else:
+            store.replace_file(directory / f"plan-revision-{request['request_id']}.receipt", b"wrong-id")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(consume)
+        error = "changed during plan revision" if response == "stale-session" else "did not confirm plan revision"
+        with pytest.raises(WavedevError, match=error):
+            chats.send(wave, cid, "revise it", None, revise_plan=True)
+        future.result()
+    assert not mailbox.exists() and not list(directory.glob("*.receipt"))
+    assert guides.load_state(wave, "01")["phase"] == "plan"
+    assert not {"message.sent", "plan.approved"} & {
+        row["name"] for row in store.read_jsonl(wave / ".wavedev/events.jsonl")
+    }

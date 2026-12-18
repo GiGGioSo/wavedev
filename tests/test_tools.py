@@ -65,6 +65,42 @@ def test_planner_amend_reaches_worker_once(wave, fake_frontend, ready_chat):
         tools.call(wave, "send", update, planner)
 
 
+def test_guide_update_requires_every_unsent_reason(wave, fake_frontend, ready_chat):
+    guide = wave / "01_feature.md"
+    guide.write_text("---\nplan: false\n---\n# Feature\n")
+    other = wave / "02_other.md"
+    other.write_text("# Other\n")
+    cid, = chats.start_guides(wave, ["01"], None)
+    ready_chat(cid)
+    before = guides.load_state(wave, "01")["seen"]["last_sent"]
+    guide.write_text(guide.read_text() + "First edit.\n")
+    tools.call(wave, "status", {}, None)
+    guide.write_text(guide.read_text() + "Second edit.\n")
+    other.write_text("# Unrelated edit\n")
+    request = {"target": "01", "guide_update": True}
+    with pytest.raises(WavedevError, match="changes without reasons") as refused:
+        tools.call(wave, "send", request, None)
+    pending = json.loads(tools.call(wave, "changes", {}, None))
+    ids = [row["id"] for row in pending
+           if row["guides"] == ["01"] and not row["why"] and row["versions"]["01"][1] != before]
+    unrelated = [row["id"] for row in pending if row["guides"] == ["02"] and not row["why"]]
+    assert len(ids) == 2 and ", ".join(ids) in str(refused.value)
+    assert unrelated and not any(cid in str(refused.value) for cid in unrelated)
+    request["text"] = "Read these together."
+    with pytest.raises(WavedevError, match=", ".join(ids)):
+        tools.call(wave, "send", request, None)
+    handle = chats.handle(wave, cid)
+    assert fake_frontend()["panes"][handle]["typed"] == []
+    assert guides.load_state(wave, "01")["seen"]["last_sent"] == before
+    for change, reason in zip(ids, ("First reason", "Second reason"), strict=True):
+        tools.call(wave, "why", {"change": change, "text": reason}, None)
+    tools.call(wave, "send", request, None)
+    delivered, = fake_frontend()["panes"][handle]["submitted"]
+    assert "First reason" in delivered and "Second reason" in delivered
+    assert delivered.index("+Second edit.") < delivered.index(request["text"])
+    assert guides.load_state(wave, "01")["seen"]["last_sent"] != before
+
+
 def test_record_change_rejects_unknown_kind_with_valid_list(wave):
     schema, = tools.schemas(["record_change"])
     kinds = schema["inputSchema"]["properties"]["kind"]["enum"]

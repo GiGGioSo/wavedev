@@ -336,6 +336,9 @@ def _start(wave, role, gid, by=None, adopted=None, *, if_missing=False):
         record = _new_chat(wave, cfg, guide, cid, role, cwd, adopted=adopted)
         if not guide:
             info[role] = cid
+            if role == "manager":
+                previous = store.last_jsonl(store.wavedev_dir(wave) / "events.jsonl")
+                events.set_handle(wave, cid, notified_seq=previous["seq"] if previous else 0)
             store.write_json(wave_path, info)
         if start_guide:
             data = {"phase": role, "chat": cid, "by": by}
@@ -712,12 +715,12 @@ def export_transcript(wave, record):
 
 
 @contextmanager
-def _delivery_lock(wave, cid):
+def _delivery_lock(wave, cid, *, blocking=True):
     # Never acquire this lock while holding the wave lock: prompt hooks need the latter.
     path = store.wavedev_dir(wave) / "local" / f"{cid}.send.lock"
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "rb") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
+        fcntl.flock(stream, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
         yield
 
 
@@ -741,7 +744,11 @@ def _check_prompt(record, *, form=True):
         else "answer it in its terminal"))
 
 
-def _live_delivery(wave, cid, frontend, local, record, harness, text):
+class UncertainDelivery(WavedevError):
+    """A notice may have reached the terminal; never paste it again."""
+
+
+def _live_delivery(wave, cid, frontend, local, record, harness, text, *, idle_only=False):
     pane, launch = local["handle"], local.get("launch")
 
     def observe():
@@ -751,7 +758,7 @@ def _live_delivery(wave, cid, frontend, local, record, harness, text):
         return read(wave, cid), current.get("submitted") or (0, "")
 
     status = record["status"]
-    if status == "waiting":
+    if status == "waiting" and not idle_only:
         frontend.keys(pane, *harness.dismiss_keys())
         deadline = time.monotonic() + _FORM_DISMISS_TIMEOUT
         while True:
@@ -763,32 +770,53 @@ def _live_delivery(wave, cid, frontend, local, record, harness, text):
 
     with store.lock(wave):
         current, previous = observe()
-        _check_prompt(current, form=status == "waiting" and current["question"] == record["question"])
-    confirm = status == "waiting" or current["status"] != "working" or "busy_prompt" in harness.CAPS
-    frontend.type_text(pane, text, submit=False)
-    frontend.keys(pane, "Enter")
-    if not confirm:
-        return False
+        if idle_only:
+            if current["status"] != "idle" or previous != (local.get("submitted") or (0, "")):
+                raise WavedevError(f"chat {cid} is not ready for a notice")
+        else:
+            _check_prompt(current, form=status == "waiting" and current["question"] == record["question"])
+    confirm = idle_only or status == "waiting" or current["status"] != "working" or "busy_prompt" in harness.CAPS
+    expected = events._prompt_digest(text) if confirm else None
 
-    expected = events._prompt_digest(text)
-    for i, wait in enumerate(_SUBMIT_WAITS):
-        deadline = time.monotonic() + wait
-        while True:
-            with store.lock(wave):
-                current, submitted = observe()
-                if submitted[0] > previous[0] and submitted[1] == expected:
-                    return True
-                # The dismissed form can remain in state until the next real submit.
-                same_form = status == "waiting" and current["question"] == record["question"]
-                if (current["status"] == "waiting" and not same_form) or submitted[0] > previous[0]:
-                    raise WavedevError(f"chat {cid} changed prompts before confirming delivery; inspect with wavedev peek {cid}")
-            if not _pause(deadline):
+    def acknowledged(*, before_enter=False):
+        with store.lock(wave):
+            current, submitted = observe()
+            if submitted[0] > previous[0] and submitted[1] == expected:
+                return True
+            # A dismissed form can remain in state until the next real submit.
+            same_form = status == "waiting" and current["question"] == record["question"]
+            if (current["status"] == "waiting" and not same_form) or submitted[0] > previous[0] or (
+                idle_only and before_enter and current["status"] != "idle"
+            ):
+                raise WavedevError(f"chat {cid} changed prompts before confirming delivery; inspect with wavedev peek {cid}")
+            return None if current["status"] == "waiting" else False
+
+    try:
+        frontend.type_text(pane, text, submit=False)
+        if idle_only and acknowledged(before_enter=True):
+            return True
+        frontend.keys(pane, "Enter")
+        if not confirm:
+            return False
+        for i, wait in enumerate(_SUBMIT_WAITS):
+            deadline = time.monotonic() + wait
+            while True:
+                result = acknowledged()
+                if result or not _pause(deadline):
+                    break
+            if result:
+                return True
+            if result is None:
                 break
-        if current["status"] == "waiting":
-            break
-        if i + 1 < len(_SUBMIT_WAITS):
-            frontend.keys(pane, "Enter")
-    raise WavedevError(f"chat {cid} did not confirm delivery; text may still be in the input box (wavedev peek {cid})")
+            if i + 1 < len(_SUBMIT_WAITS):
+                if idle_only and acknowledged(before_enter=True):
+                    return True
+                frontend.keys(pane, "Enter")
+        raise WavedevError(f"chat {cid} did not confirm delivery; text may still be in the input box (wavedev peek {cid})")
+    except (WavedevError, OSError, ValueError) as exc:
+        if idle_only:
+            raise UncertainDelivery(str(exc)) from exc
+        raise
 
 
 def _send(wave, target, compose):
@@ -852,16 +880,82 @@ def _guide_update(chat, cfg):
         raise WavedevError(f"guide {gid} has no last-sent version")
     if not history.is_behind(wave, gid, state):
         raise WavedevError(f"guide {gid} is not behind")
-    reasons = []
-    for change in history.changes_since(wave, gid, since):
-        by = change["by"].get("chat", "user")
-        reasons.append(f"{change['id']} ({change['kind']}, {by}): {change['why'] or 'reason missing'}")
+    changes = history.changes_since(wave, gid, since)
+    missing = [change["id"] for change in changes if not (change["why"] or "").strip()]
+    if missing:
+        raise WavedevError(f"guide {gid} has changes without reasons: {', '.join(missing)}; "
+                           'use wavedev why <ID> "<reason>" or record_change for pending edits')
+    reasons = [f"{c['id']} ({c['kind']}, {c['by'].get('chat', 'user')}): {c['why']}" for c in changes]
     variables = dict(guide=gid, from_version=history.version(wave, gid, since), to_version=history.version(wave, gid, sha),
                      reasons="\n".join(reasons), diff=history.diff(wave, gid, since))
     return prompts.render(wave, "guide-update", cfg, {}, variables), sha
 
 
-def send(wave, target, text: str | None, by: str | None, *, guide_update=False) -> str:
+def _revision_received(path, request_id):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return False
+    with os.fdopen(fd, "rb") as stream:
+        return stat.S_ISREG(os.fstat(stream.fileno()).st_mode) and stream.read(len(request_id) + 1) == request_id.encode()
+
+
+def _revise_plan(wave, target, text, by):
+    cid = resolve_target(wave, target)
+    with _delivery_lock(wave, cid):
+        with store.lock(wave):
+            chat, cfg, record = _current(wave, target, active=True)
+            if chat.id != cid:
+                raise WavedevError(f"chat for {target} changed; retry send")
+            if (chat.phase != "plan" or chat.role != "plan" or record["status"] != "waiting"
+                    or (record["question"] or {}).get("kind") != "plan"):
+                raise WavedevError(f"chat {cid} has no pending plan to revise")
+            harness = load_adapter("harness", record["harness"], cfg, wave)
+            if "revise_plan" not in harness.CAPS:
+                raise WavedevError(f"{record['harness']} does not support plan revision; answer in the worker's terminal")
+            local = _local(wave, cid)
+            launch, pane = local.get("launch"), local.get("handle")
+            if not (launch and chat.session and pane and _frontend(wave, cfg, local).alive(pane)) or (
+                local.get("starting") or local.get("respawn")
+            ):
+                raise WavedevError(f"chat {cid} has no live plan review; open it and wait for a plan")
+            directory = store.wavedev_dir(wave) / "local/run" / cid
+            request_id = uuid4().hex
+            request = directory / "plan-revision.json"
+            receipt = directory / f"plan-revision-{request_id}.receipt"
+            wait = sum(_SUBMIT_WAITS)
+            deadline = time.monotonic() + wait
+            now = time.time()
+            store.replace_file(request, json.dumps({
+                "launch": launch, "session": chat.session, "request_id": request_id,
+                "feedback": f"Plan revision feedback:\n\n{text}",
+                "created_at_ms": int(now * 1000), "expires_at_ms": int((now + wait) * 1000),
+            }).encode())
+        try:
+            while True:
+                with store.lock(wave):
+                    current, current_local = read(wave, cid), _local(wave, cid)
+                    if (current_local.get("launch") != launch or current_local.get("handle") != pane
+                            or current_local.get("respawn") or current["session"] != chat.session
+                            or current["status"] == "exited" or current["role"] != "plan"):
+                        raise WavedevError(f"chat {cid} changed during plan revision; inspect with wavedev question {cid}")
+                    if _revision_received(receipt, request_id):
+                        events._record(wave, "message.sent", chat.guide, cid,
+                                       {"by": by, "confirmed": True, "revise_plan": True})
+                        return cid
+                if not _pause(deadline):
+                    raise WavedevError(f"chat {cid} did not confirm plan revision; inspect with wavedev question {cid} "
+                                       f"or wavedev reopen {cid} to load the updated extension")
+        finally:
+            request.unlink(missing_ok=True)
+            receipt.unlink(missing_ok=True)
+
+
+def send(wave, target, text: str | None, by: str | None, *, guide_update=False, revise_plan=False) -> str:
+    if revise_plan:
+        if guide_update or not text or not text.strip():
+            raise WavedevError("plan revision requires non-empty text without a guide update")
+        return _revise_plan(wave, target, text.strip(), by)
     if text is None and not guide_update:
         raise WavedevError("send requires text, guide_update=true, or both")
 

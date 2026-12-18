@@ -52,25 +52,35 @@ launch settings and no new handoff includes keeps the current chat running.
   surfaces; a blank capture is an error.
 - `question TARGET`: read the pending question or screen.
 - `ask TARGET QUESTION ...`: query a read-only fork, leaving the live chat alone.
-- `send TARGET TEXT ...`: send a message, not a plan approval or permission response.
+- `send TARGET TEXT ...`: send a message; refuses pending plan and permission prompts.
 - `send TARGET --findings R1`: relay review findings without additional text.
 - `send TARGET [TEXT ...] --guide-update`: relay an amended guide and an optional note
-  after the diff and reasons, as one message.
+  after the diff and reasons, as one message. If it lists changes with missing reasons,
+  use `why` or `record_change` before retrying.
+- `send TARGET --revise-plan "FEEDBACK"`: give a live omp worker feedback on its pending plan
+  without approving it. Requires the updated wavedev extension; do not add positional text or
+  combine it with other send modes.
 - `layout tabs|side|stack|tiled [CHAT ...]`: arrange live chats.
 - `prune [CHAT ...]`: close named chats. With no arguments, close only workers of done guides
   and finished reviewers. Idle workers of unfinished guides stay open.
 - `reopen TARGET`: resume a closed chat through the frontend.
 
 Sends to one chat run in order, waiting up to 30 seconds for a relaunched chat to start
-before typing. `send` dismisses open question forms, not plan or permission prompts.
+before typing. Ordinary `send` dismisses open question forms, not plan or permission prompts.
 The `.sent` event's `confirmed` flag records whether the harness reported submission.
 A busy Claude or Codex chat gets one unconfirmed attempt; a closed chat gets the message
 as an unconfirmed launch prompt on resume.
 
+Plan revision never types into or resumes the worker. On an unsupported harness, give feedback
+in the worker's terminal. If delivery is uncertain, run `wavedev question TARGET` before retrying.
+If the worker is running an old extension, exit it and use `wavedev reopen TARGET` to load the
+updated one. The user answers permission prompts directly and approves plans separately.
+
 ## Changes and review
 
 - `record_change KIND GUIDE ... --why TEXT [--question TARGET] [--split-from ID] [--merged-into ID]`:
-  record an `amend`, `add`, `split`, `merge`, `drop` or `index` change.
+  record an `amend`, `add`, `split`, `merge`, `drop` or `index` change. If it resolves multiple
+  previously recorded changes, `resolved` lists each updated entry in the result.
 - `changes [GUIDE]`: inspect history. `why CHANGE TEXT ...`: supply a change reason.
 - `review GUIDE ... [--route none|each]`: review completed guides, optionally routing sections to workers.
 - `findings`: submit the current review's final findings from standard input in a review chat.
@@ -80,7 +90,8 @@ as an unconfirmed launch prompt on resume.
 
 ## Schedule
 
-- `when GUIDE ... EVENT -- COMMAND ...`: schedule one wavedev command, without the `wavedev` prefix.
+- `when GUIDE ... EVENT -- COMMAND ...`: schedule one public wavedev subcommand, without the
+  `wavedev` prefix. Pass separate argument tokens, e.g. `-- review 04 05`, not `-- "review 04 05"`.
 - `when GUIDE ... EVENT --sh 'COMMAND'`: human terminal only, outside managed chats and sandbox.
 - `triggers`: list pending actions. `cancel_trigger ID`: cancel one by number.
 
