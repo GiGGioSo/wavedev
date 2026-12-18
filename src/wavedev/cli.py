@@ -19,7 +19,6 @@ from .core import (
     history,
     mcp,
     migrate,
-    reviews,
     store,
     tools,
     triggers,
@@ -367,7 +366,7 @@ def _build_parser() -> tuple[argparse.ArgumentParser, frozenset[str]]:
     mode.add_argument("--json", action="store_true")
     review = command("review", "review completed guides")
     review.add_argument("guides", nargs="+")
-    review.add_argument("--route", choices=reviews.ROUTES, default="none")
+    review.add_argument("--route", choices=("none", "each"), default="none")
     command("findings", "submit the current review's findings from stdin")
     when = command("when", "register a one-shot trigger",
                    epilog="Pass an argv after --, one argument per token: -- review 04 05")

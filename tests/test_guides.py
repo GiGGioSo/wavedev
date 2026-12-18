@@ -17,41 +17,50 @@ def test_invalid_report_preserves_previous_report(wave, text):
 
 
 def test_done_requires_implementation_report_and_commit(wave):
-    (wave / "01_feature.md").write_text("---\nplan: false\n---\n")
-    assert guides.check_done(wave, "01")
-    chats.start_guides(wave, ["1"], by=None)
-    assert len(guides.check_done(wave, "01")) == 2
+    (wave / "01_feature.md").write_text("---\nplan: true\n---\n")
+    cid, = chats.start_guides(wave, ["1"], by=None)
+    with pytest.raises(WavedevError, match="guide is not implementing"):
+        guides.finish(wave, "01", cid)
+    chats.impl(wave, "01", None)
+    with pytest.raises(WavedevError, match="report missing"):
+        guides.finish(wave, "01", cid)
     guides.write_report(wave, "01", REPORT)
-    assert len(guides.check_done(wave, "01")) == 1
+    with pytest.raises(WavedevError, match="no claimed or unclaimed commits"):
+        guides.finish(wave, "01", cid)
     repo = wave.parent / "repo"
     subprocess.run(["git", "commit", "--allow-empty", "-m", "change"], cwd=repo, check=True)
-    assert guides.check_done(wave, "01") == []
     (repo / "edited.py").write_text("x = 1\n")
-    events.emit(wave, "file.edited", "01", "01-a", {"paths": [str(repo / "edited.py")]})
-    assert guides.check_done(wave, "01") == ["edited files have uncommitted changes"]
+    events.emit(wave, "file.edited", "01", cid, {"paths": [str(repo / "edited.py")]})
+    with pytest.raises(WavedevError, match="edited files have uncommitted changes"):
+        guides.finish(wave, "01", cid)
     subprocess.run(["git", "add", "edited.py"], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-qm", "edit"], cwd=repo, check=True)
-    assert guides.check_done(wave, "01") == []
+    guides.finish(wave, "01", cid)
+    assert guides.load_state(wave, "01")["phase"] == "done"
 
 
 def test_operational_guide_allows_empty_range(wave):
     (wave / "04_ops.md").write_text("---\ncode_changes: false\nplan: false\n---\n")
     guides.write_report(wave, "4", REPORT)
-    assert guides.check_done(wave, "4")
-    chats.start_guides(wave, ["4"], by=None)
-    assert guides.check_done(wave, "4") == []
+    cid, = chats.start_guides(wave, ["4"], by=None)
+    assert guides.finish(wave, "4", cid) == []
+    assert guides.load_state(wave, "04")["phase"] == "done"
 
 
-def test_commit_off_accepts_untracked_and_tracked_changes(wave):
+@pytest.mark.parametrize("staged", [False, True])
+def test_commit_off_accepts_untracked_and_tracked_changes(wave, staged):
     (wave / "02_change.md").write_text("---\ncommit: {instruct: false}\nplan: false\n---\n")
-    chats.start_guides(wave, ["2"], by=None)
+    cid, = chats.start_guides(wave, ["2"], by=None)
     guides.write_report(wave, "2", REPORT)
-    assert guides.check_done(wave, "2")
+    with pytest.raises(WavedevError, match="no changes since base"):
+        guides.finish(wave, "2", cid)
     repo = wave.parent / "repo"
-    (repo / "new").write_text("new")
-    assert guides.check_done(wave, "2") == []
-    subprocess.run(["git", "add", "new"], cwd=repo, check=True)
-    assert guides.check_done(wave, "2") == []
+    (repo / "new").write_text("new\n")
+    if staged:
+        subprocess.run(["git", "add", "new"], cwd=repo, check=True)
+    guides.finish(wave, "2", cid)
+    state = guides.load_state(wave, "02")
+    assert state["phase"] == "done" and "+new\n" in (wave / state["patch"]).read_text()
 
 
 @pytest.mark.parametrize("directory", [True, False])

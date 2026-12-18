@@ -200,13 +200,6 @@ def _check(wave, guide, state, cfg) -> tuple[list[str], list[str], bytes | None,
     return reasons, new, patch, head
 
 
-def check_done(wave: Path, gid: str) -> list[str]:
-    with store.lock(wave):
-        guide = lookup(wave, gid)
-        reasons, _, _, _ = _check(wave, guide, load_state(wave, guide.id), settings(wave, guide))
-        return reasons
-
-
 def finish(wave: Path, gid: str, by: str) -> list[str]:
     with store.lock(wave):
         guide = lookup(wave, gid)

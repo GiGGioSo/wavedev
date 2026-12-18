@@ -8,8 +8,6 @@ from tempfile import NamedTemporaryFile
 
 from . import WavedevError, chats, config, events, git, guides, history, store
 
-ROUTES = ("none", "each")
-
 
 def _record_path(wave, rid):
     if not re.fullmatch(r"R[1-9][0-9]*", rid):
@@ -78,7 +76,7 @@ def _write_diff(wave, path, states):
 
 
 def start(wave, gids, route, caller):
-    if not gids or route not in ROUTES:
+    if not gids or route not in ("none", "each"):
         raise WavedevError("review requires guides and route none or each")
     wave = wave.resolve()
     with store.lock(wave):

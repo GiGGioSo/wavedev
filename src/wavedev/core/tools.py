@@ -34,8 +34,7 @@ _TOOLS = {
     "changes": ("List recorded changes, optionally for one guide.", {}, {"guide": _STRING}),
     "set": (f"Override a guide setting ({guides.ALLOWED_SETTINGS_TEXT}).",
             {"guide": _STRING, "key": _STRING, "value": _STRING}, {}),
-    "layout": ("Arrange live chats in tabs, side, stack or tiled mode.",
-               {"mode": {"type": "string", "enum": list(chats.LAYOUTS)}}, {"chats": _STRINGS}),
+    "layout": ("Arrange live chats in tabs, side, stack or tiled mode.", {"mode": _STRING}, {"chats": _STRINGS}),
     "start": ("Start workers for the specified guides. When plan=true, starts in the plan role first "
               "(switching to impl on approval). Pass model/harness to override both plan and impl, "
               "or overrides for specific roles (roles.plan.model, roles.impl.model).",
@@ -43,8 +42,7 @@ _TOOLS = {
                                      "model": _STRING, "harness": _STRING,
                                      "overrides": {"type": "object", "additionalProperties": _STRING}}),
     "impl": ("Approve a guide's plan and enter implementation.", {"guide": _STRING}, {}),
-    "review": ("Review completed guides.", {"guides": _STRINGS},
-               {"route": {"type": "string", "enum": list(reviews.ROUTES)}}),
+    "review": ("Review completed guides.", {"guides": _STRINGS}, {"route": _STRING}),
     "when": ("Run a wavedev command once a guide condition matches.",
              {"guides": _STRINGS, "event": _STRING,
               "run": _STRINGS | {"description": "Public wavedev subcommand followed by separate argument tokens, "

@@ -21,7 +21,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from types import ModuleType
 from uuid import uuid4
 
-from . import WavedevError, config, events, git, guides, prompts, store
+from . import WavedevError, config, events, git, guides, prompts, store, tools
 from .wave import status_text
 
 # -P: never import a same-named module from the chat cwd (the project checkout).
@@ -128,8 +128,6 @@ def _guide(wave, gid, active=False):
 
 
 def _context(wave, record, cfg, phase):
-    from . import tools
-
     cid, role = record["id"], record["role"]
     cwd = Path(record["cwd"])
     if cfg["repo"]:
@@ -1044,11 +1042,12 @@ def prune(wave, chat_ids: list[str] | None, by) -> list[str]:
             if not pane:
                 continue
             frontend = _frontend(wave, guides.settings(wave, guide), local)
-            if not frontend.alive(pane):
+            if frontend.alive(pane):
+                frontend.close(pane)
+                closed.append(cid)
+            elif record["status"] == "exited":
                 continue
-            frontend.close(pane)
             events._record(wave, "chat.ended", record["guide"], cid, {"by": by})
-            closed.append(cid)
     return closed
 
 

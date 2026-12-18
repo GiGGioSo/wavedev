@@ -63,6 +63,7 @@ launch settings and no new handoff includes keeps the current chat running.
 - `layout tabs|side|stack|tiled [CHAT ...]`: arrange live chats.
 - `prune [CHAT ...]`: close named chats. With no arguments, close only workers of done guides
   and finished reviewers. Idle workers of unfinished guides stay open.
+  Prune also clears stale open status for selected panes that are already gone.
 - `reopen TARGET`: resume a closed chat through the frontend.
 
 Sends to one chat run in order, waiting up to 30 seconds for a relaunched chat to start

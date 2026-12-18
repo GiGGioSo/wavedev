@@ -145,6 +145,24 @@ def test_validates_snapshots_and_routes_only_nonempty_guide_sections(wave, fake_
     assert "First defect" in delivered and "Manager only" not in delivered
 
 
+def test_prune_reconciles_finished_reviewer_with_dead_pane(wave):
+    guides.finish(wave, "01", worker(wave, "01"))
+    rid = reviews.start(wave, ["01"], "none", None)
+    reviews.finish(wave, rid, "## 01\n## unrelated\n")
+    frontend = chats.load_adapter("frontend", "fake", guides.settings(wave, None), wave)
+    frontend.close(chats.handle(wave, rid))
+
+    assert f"review done: {rid}" in status_text(wave)
+    chats.prune(wave, [rid], None)
+    assert chats.read(wave, rid)["status"] == "exited"
+    assert chats.handle(wave, rid) is None
+    assert f"review done: {rid}" not in status_text(wave)
+    chats.prune(wave, [rid], None)
+    ended = [row for row in store.read_jsonl(wave / ".wavedev/events.jsonl")
+             if row["chat"] == rid and row["name"] == "chat.ended"]
+    assert len(ended) == 1
+
+
 def test_one_undeliverable_section_does_not_block_others(wave, fake_frontend, ready_chat):
     for gid in ("01", "02"):
         cid = worker(wave, gid)
