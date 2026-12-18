@@ -93,8 +93,8 @@ wavedev is a bet on **generality, extensibility, and extreme user adaptation** o
 ## Defaults
 
 - **Neutral defaults ≠ empty prompts:** shipped role prompts (`planner`, `manager`, `plan`, `impl`, `review`) include wavedev's own neutral workflow methodology (repo-first research, outcome-sized guides, read-only planning before approval, snapshot-based review, direction-only manager) so a fresh install is immediately productive.
-- Prompt templates can be overridden per wave, directory, user, or chat profile. `wavedev prompts copy` leaves the originals untouched and puts editable copies in `~/.config/wavedev/prompts/`. Use `--dir` for a wave's `.wavedev/prompts/` or a shared `wavedev-prompts/` folder. Delete a copy to remove that override.
-- Personal skills, rubrics, and taste (e.g. `ponytail`, `grill-me`) stay out of shipped defaults and belong in user profiles (`include`).
+- Prompt templates can be overridden per wave, directory, user, role, or chat profile. `wavedev prompts copy` leaves the originals untouched and puts editable copies in `~/.config/wavedev/prompts/`. Use `--dir` for a wave's `.wavedev/prompts/` or a shared `wavedev-prompts/` folder. Delete a copy to remove that override.
+- Personal skills, rubrics, and taste (e.g. `ponytail`, `grill-me`) stay out of shipped defaults and belong in user config (`include` on a role override or chat profile).
 
 ## Git
 

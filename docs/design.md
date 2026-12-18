@@ -233,7 +233,9 @@ Layers, from lowest to highest priority:
 1. Merge `[profiles.*]` and `[chats.*]` definitions across all layers first (dicts deep-merge; lists replace across layers, except `[[on]]` appends).
 2. Apply layers 1→8 in order: `profile = "<name>"` in any layer expands the merged `[profiles.<name>]` at that layer, *under* that layer's own explicit keys. Selecting the same profile again does not append its handlers twice.
 
-`wavedev config [guide]` shows the merged settings, available profiles and effective chat, harness and model for each role. For `plan`, `impl`, `review` or `ask`, use `wavedev set <guide> roles.<role> <chat>` to select a chat profile. `roles.<role>.model` and `roles.<role>.harness` override individual fields (stored under `role_overrides.<role>`) without changing the profile. For example, `wavedev set 03 roles.impl.model :medium` changes only effort. An empty string clears a role override.
+`wavedev config [guide]` shows the merged settings, available profiles and effective chat, harness, model and prompt options for each role. For `plan`, `impl`, `review` or `ask`, use `wavedev set <guide> roles.<role> <chat>` to select a chat profile. `roles.<role>.model` and `roles.<role>.harness` override individual fields (stored under `role_overrides.<role>`) without changing the profile. For example, `wavedev set 03 roles.impl.model :medium` changes only effort. An empty string clears a role override.
+
+Set `include` and `prompt` under `[role_overrides.<role>]` in any config layer, or under `[profiles.<name>.role_overrides.<role>]` to scope them to a wave profile. Guide front matter can also supply a `role_overrides` mapping; `set` and `start --set` do not edit prompt options. An `include` list replaces the lower layer's list for the same key, just like a chat profile's `include`.
 
 The [shipped defaults](../src/wavedev/data/defaults.toml) are:
 
@@ -301,6 +303,9 @@ run = "ntfy publish wave '{guide} done'"
 [harness.omp.providers]         # longest matching model prefix selects the provider order
 opus = ["anthropic"]
 gpt = ["openai", "openai-codex"]
+
+[role_overrides.impl]
+include = ["@/absolute/path/to/impl-rules.md"]
 ```
 
 Handlers run in the wave's project repo outside the harness sandbox. Enable them only in trusted wave, directory, user, or environment configuration. Handlers and triggers receive the event on stdin and `WAVEDEV_WAVE`, `WAVEDEV_REPO`, `WAVEDEV_EVENT`, `WAVEDEV_GUIDE`, and, for chat events, `WAVEDEV_EVENT_CHAT` in the environment. Only `run` triggers created by a chat get `WAVEDEV_CHAT`, identifying the creator for role checks. The optional `{guide}` substitution is a two-digit guide ID or empty. Handler output goes to `.wavedev/local/handlers.log`.
@@ -326,7 +331,8 @@ stateDiagram-v2
   - `base` is recorded
   - its worktree is created (wave/guide isolation)
   - `seen.impl_start` is recorded
-  - On plan approval, wavedev changes the worker's role to `impl`. If the working directory, chat profile, model or harness changes, it relaunches the worker. An explicit `wavedev impl` forces this handoff. A different harness starts a new chat instead of resuming the old one.
+  - On plan approval, wavedev changes the worker's role to `impl`. It relaunches the worker if the working directory, chat profile, model or harness changes. Resuming the same chat appends impl role and impl chat includes missing from the plan prompt to the approval message, in that order and without duplicates. Those includes alone trigger a resume even if the launch settings are unchanged. An explicit `wavedev impl` forces the handoff.
+  - `role_overrides.impl.prompt` and the impl chat profile's `prompt` replace the template only for a new impl chat: when planning is skipped or approval switches harness. A resumed worker keeps its plan prompt, which already covers implementation; the approval message carries includes only.
 - Sending findings, a guide update or a message to a `done` guide returns it to `impl`. A frontend with typing support resumes a closed chat to deliver the message.
 - Dropped status comes from front matter, not the stored phase:
   - `start`, `impl`, `set` and `send` refuse a dropped guide
@@ -573,4 +579,4 @@ Template lookup starts in `.wavedev/prompts/`, then checks `wavedev-prompts/` fr
 
 Use `wavedev prompts path` to locate the originals and `wavedev prompts copy [NAME ...]` to edit copies in `~/.config/wavedev/prompts/`. For a narrower override, pass `--dir` with a wave or directory prompt folder. Delete the copy to resume normal lookup.
 
-A chat profile can replace its role template with `prompt` (except for `ask`) or append instructions with `include`. When `commit.instruct` is true, `commit.rules` is appended to plan and implementation prompts. These settings accept text or `@path` references. Relative paths start at the wave directory.
+The first non-empty `prompt` wins: chat profile, then role override, then the template from normal lookup. `ask` always keeps its template. After the template, append the role's `include`, then the chat's `include`, then `commit.rules` for `plan` and `impl` when `commit.instruct` is true. Each entry accepts inline text or `@path`. Relative paths start at the wave directory.

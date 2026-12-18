@@ -268,7 +268,8 @@ def test_start_overrides_and_resolved_config(wave, capsys):
     assert cli.main([*prefix, "config", "01", "--json"]) == 0
     info = json.loads(capsys.readouterr().out)
     assert info["guide"] == "01" and not info["commit"]["instruct"]
-    assert info["roles"]["impl"] == {"chat": "default", "model": model, "harness": "fake", "overridden": True}
+    assert info["roles"]["impl"] == {"chat": "default", "model": model, "harness": "fake",
+                                     "overridden": True, "include": [], "prompt": ""}
 
 
 def test_docs_and_settings_help_without_wave(tmp_path, monkeypatch, capsys):

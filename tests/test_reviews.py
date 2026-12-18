@@ -39,6 +39,19 @@ def test_review_uses_guide_model_and_rejects_conflicting_batch(wave):
     assert not guides.load_state(wave, "02")["reviews"]
 
 
+def test_review_rejects_conflicting_guide_prompts(wave):
+    settings = """code_changes: false
+role_overrides:
+  review:
+    include: ["extra review rule"]"""
+    tools.call(wave, "done", {}, worker(wave, "01"))
+    tools.call(wave, "done", {}, worker(wave, "02", settings))
+    with pytest.raises(WavedevError, match="conflicting review settings"):
+        reviews.start(wave, ["01", "02"], "none", None)
+    rid = reviews.start(wave, ["02"], "none", None)
+    assert "extra review rule" in (wave / f".wavedev/local/run/{rid}.sh").read_text()
+
+
 def test_combines_only_claimed_commits_and_saved_patches_using_done_versions(wave):
     repo = git.repo(wave)
     first, second = worker(wave, "01"), worker(wave, "02")

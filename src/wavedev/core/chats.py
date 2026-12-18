@@ -233,10 +233,14 @@ def _worker_id(wave, gid):
     raise WavedevError(f"no free chat ID for {gid}")
 
 
+def _prompt_variables(wave, cfg, guide, cid, cwd):
+    return dict(wave=wave, guide=guide.id if guide else None, guide_path=guide.path if guide else "",
+                chat=cid, repo=cwd,
+                commit_instruction="Commit your changes before calling done." if cfg["commit"]["instruct"] else "")
+
+
 def _render_role_prompt(wave, cfg, guide, cid, role, cwd, settings, prompt_vars=None):
-    variables = dict(wave=wave, guide=guide.id if guide else None, guide_path=guide.path if guide else "",
-                     chat=cid, repo=cwd,
-                     commit_instruction="Commit your changes before calling done." if cfg["commit"]["instruct"] else "")
+    variables = _prompt_variables(wave, cfg, guide, cid, cwd)
     if role == "manager":
         index = next(wave.glob("00_*.md"), None)
         text = ""
@@ -252,7 +256,7 @@ def _render_role_prompt(wave, cfg, guide, cid, role, cwd, settings, prompt_vars=
         variables.update(index=text, status=status_text(wave))
     if prompt_vars:
         variables.update(prompt_vars)
-    return prompts.render(wave, role, cfg, settings, variables)
+    return prompts.render(wave, role, cfg, config.role_prompt(cfg, role, settings), variables)
 
 
 def _new_chat(wave, cfg, guide, cid, role, cwd, pane=None, adopted=None, prompt_vars=None):
@@ -490,8 +494,7 @@ def ask(wave: Path, target: str, question: str) -> str:
         if settings["harness"] != name:
             profile, settings = chat.profile, chat.settings
         fork = replace(chat, role="ask", profile=profile, settings=settings, model=settings["model"], tools=[])
-        # A profile `prompt` replaces its own role's template, never the ask question.
-        prompt = prompts.render(wave, "ask", cfg, settings | {"prompt": ""}, {
+        prompt = prompts.render(wave, "ask", cfg, config.role_prompt(cfg, "ask", settings), {
             "question": question, "chat": chat.id, "guide": chat.guide or "", "wave": wave})
         launch = harness.launch(fork, "ask", prompt)
 
@@ -524,7 +527,10 @@ def _respawn_impl(wave, record, cfg, *, force=False):
         return
     cwd = git.workdir(wave, state, cfg)
     profile, settings = config.resolve_role_chat(cfg, "impl")
-    if (not force and record["cwd"] == str(cwd) and record["profile"] == profile
+    extra = []
+    if settings["harness"] == record["harness"]:
+        extra = prompts.handoff_includes(wave, cfg, cfg["chats"][record["profile"]], settings)
+    if (not force and not extra and record["cwd"] == str(cwd) and record["profile"] == profile
             and record["model"] == settings["model"] and record["harness"] == settings["harness"]):
         events.set_handle(wave, cid, respawn=False)
         return
@@ -550,10 +556,14 @@ def _respawn_impl(wave, record, cfg, *, force=False):
         if respawn or local.get("manual"):
             chat = _context(wave, record, cfg, "impl")
             harness = load_adapter("harness", record["harness"], cfg, wave)
+            prompt = prompts.APPROVED
+            if extra:
+                variables = _prompt_variables(wave, cfg, guides.lookup(wave, gid), cid, chat.cwd)
+                prompt = prompts.approval(extra, variables)
             if respawn:
-                _launch(chat, cfg, harness, "resume", "Plan approved. Implement it.", respawn=respawn)
+                _launch(chat, cfg, harness, "resume", prompt, respawn=respawn)
             else:
-                _script(chat, harness.launch(chat, "resume", "Plan approved. Implement it."))
+                _script(chat, harness.launch(chat, "resume", prompt))
     store.write_json(_path(wave, cid), record)
     events.set_handle(wave, cid, respawn=False)
 
@@ -862,7 +872,8 @@ def hook(harness: str, native: str, stdin_text: str, env: Mapping) -> None:
                     impl_profile, impl_settings = config.resolve_role_chat(cfg, "impl")
                     respawn = (chat.cwd != git.workdir(wave, entry, cfg) or chat.profile != impl_profile
                                or record["model"] != impl_settings["model"]
-                               or record["harness"] != impl_settings["harness"])
+                               or record["harness"] != impl_settings["harness"]
+                               or bool(prompts.handoff_includes(wave, cfg, chat.settings, impl_settings)))
                     chat.phase = "impl"
                 events._record(wave, event["name"], record["guide"], cid, event["data"], impl_entry=entry)
                 if respawn and entry:

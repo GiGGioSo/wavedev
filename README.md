@@ -163,7 +163,7 @@ impl = "builder"
 
 With `waves_dir` set, `wavedev plan auth` creates the wave under `~/waves`. Shared settings can be overridden for a directory of waves, a single wave or one guide. `wavedev config 02` shows the effective settings for guide 02.
 
-**Prompts.** `wavedev prompts copy review` puts an editable copy of the reviewer’s instructions in `~/.config/wavedev/prompts/review.md`. Delete the copy to remove the override. Use `include` in a chat profile to add your own rules without replacing the template.
+**Prompts.** `wavedev prompts copy review` puts an editable copy of the reviewer’s instructions in `~/.config/wavedev/prompts/review.md`. Delete the copy to remove the override. Use `include` under `[role_overrides.<role>]` for rules that follow a role, or under `[chats.<name>]` for rules that follow a chat profile.
 
 **Adapters.** The agent CLI and the terminal that hosts it are independent choices. Each adapter is a single Python file. You or your agent can add a new one without changing wavedev itself. The `wavedev-adapter` skill works from the same interfaces as the [built-in adapters](https://github.com/GiGGioSo/wavedev/tree/main/src/wavedev/adapters).
 

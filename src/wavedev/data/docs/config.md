@@ -5,8 +5,8 @@ Inspect effective settings and trace which layers supply wave defaults, role cho
 ## Inspect before changing
 
 Run `wavedev config` for the wave and `wavedev config 01` for guide 01.
-Add `--json` for structured output. Compare the effective chat, harness and model for each role
-with the named profiles and chat definitions. A definition alone does not select a profile.
+Add `--json` for structured output with the full effective `include` and `prompt` values.
+Compare roles with the named profiles and chat definitions. A definition alone does not select a profile.
 
 ## Priority layers, lowest to highest
 
@@ -25,8 +25,10 @@ with the named profiles and chat definitions. A definition alone does not select
 First merge named `[profiles.*]` and `[chats.*]` definitions across all layers.
 Then apply layers in priority order. A layer selecting `profile = "fast"` expands that merged
 profile beneath its own explicit keys. Tables merge recursively; later lists replace earlier lists.
+For example, `role_overrides.impl.include` replaces the same key in lower layers, just like `chats.builder.include`.
 Top-level `[[on]]` handlers append. Selecting the same profile again does not duplicate its handlers.
-See `wavedev docs profiles` for role fallback and guide-specific model overrides.
+When plan approval resumes the same chat, it adds only missing impl includes, not an impl template.
+See `wavedev docs profiles` for prompt order, the plan-to-impl handoff, and guide-specific overrides.
 
 ## Locations and startup defaults
 

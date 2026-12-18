@@ -142,18 +142,23 @@ harness = "local"
 [profiles.quick]
 plan = false
 roles.impl = "cheap"
+[profiles.quick.role_overrides.review]
+include = ["@review.md"]
+prompt = "@review-template.md"
 """)
     put(wave / "01_task.md", "---\nprofile: quick\n---\n")
     guides.set_setting(wave, "1", "roles.review.model", ":low", None)
     info = describe(wave, "1")
     assert info["guide"] == "01" and info["profile"] == "quick"
-    assert info["roles"]["review"] == dict(chat="special", harness="local", model="small:low", overridden=True)
+    assert info["roles"]["review"] == dict(chat="special", harness="local", model="small:low", overridden=True,
+                                          include=["@review.md"], prompt="@review-template.md")
     quick = info["profiles"]["quick"]
-    assert quick["roles"]["review"] == dict(chat="special", harness="local", model="small")
+    assert quick["roles"]["review"] == dict(chat="special", harness="local", model="small",
+                                            include=["@review.md"], prompt="@review-template.md")
     assert quick["roles"]["impl"]["chat"] == "cheap"
     assert quick["plan"] is False
     summary = format_summary(info)
     for text in ("Roles:", "Guide overrides:", "Profiles:", "Chats:", "small:low", "quick: plan=False",
-                 "review=special(harness=local model=small)"):
+                 "review=special(harness=local model=small)", "include=@review.md", "prompt=@review-template.md"):
         assert text in summary
     assert "Guide overrides:" not in format_summary(describe(wave))

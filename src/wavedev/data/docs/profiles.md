@@ -40,10 +40,10 @@ Provide the harness and model when defining a new chat instead of assuming it co
 ## Inspect the effective model
 
 Compare `wavedev config` and `wavedev config 01` before starting work.
-Check the selected profile, the resolved chat, harness and model for each role, and any override.
+Check the selected profile, resolved chat, harness, model and prompt options for each role.
 Use `wavedev config 01 --json` for structured output. If a change seems ineffective,
 check guide front matter, runtime overrides and higher-priority environment settings.
-For a multi-guide `review`, all reviewed guides must have matching effective `roles.review` settings.
+For a multi-guide `review`, all guides must resolve to the same review chat, harness, model and prompt options.
 
 ## Override one guide with set
 
@@ -87,8 +87,31 @@ Use `--model` and `--harness` for worker settings or the `--plan-` and `--impl-`
 for a particular phase. `--set KEY=VALUE` accepts guide settings, not arbitrary TOML.
 Overrides affect role resolution at launch, not an already running process.
 
+## Role prompts
+
+Put shared implementation instructions under `[role_overrides.impl]`, or use
+`[profiles.fast.role_overrides.impl]` to apply them only when `fast` is selected:
+
+```toml
+[role_overrides.impl]
+include = ["@/absolute/path/to/impl-rules.md"]
+```
+
+`include` is a list of inline text or `@path` entries, relative to the wave unless absolute.
+A higher config layer replaces a lower list for the same key; it does not extend it.
+The prompt starts with the template, then role includes, then chat includes, then commit rules
+if enabled for plan or impl. A non-empty chat `prompt` beats a role `prompt`, which beats
+the template. `ask` accepts includes but keeps its question template.
+For one guide, use a `role_overrides` mapping in its front matter, not `set` or `start --set`.
+
+When approval resumes the plan chat, the approval message adds impl role and chat includes
+that were not in the plan prompt, without duplicates. New includes can trigger a resume even
+when the launch settings match. Neither `role_overrides.impl.prompt` nor the impl chat's
+`prompt` is sent in that handoff: the plan prompt already covers implementation. Those
+replacements apply only to a new impl chat, when planning is skipped or approval switches harness.
+
 ## Chat options
 
-`include` appends text to a prompt; `prompt` replaces the template. `question_forms` controls forms.
+See **Role prompts** for `include` and `prompt` precedence. `question_forms` controls forms.
 `args` and `env` pass launch arguments and variables. `files` supplies per-chat files referenced
 as `{files}/name` in arguments or environment. `config` provides native harness settings.

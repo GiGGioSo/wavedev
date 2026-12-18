@@ -58,6 +58,9 @@ impl = "default"
 review = "default"
 ask = "default"
 
+# [role_overrides.impl]                     # or [profiles.fast.role_overrides.impl]
+# include = ["@/absolute/path/to/impl-rules.md"]
+
 [chats.default]
 harness = "claude"                         # claude | codex | omp | <custom adapter>
 model = "opus:high"                        # "<model>" or "<model>:<effort>"
@@ -83,6 +86,7 @@ model = "haiku"
   - **omp:** merged into launch `omp.yml` (e.g. `prewalk = false`, `modelProviderOrder`, etc.); `[harness.omp.providers]` also sets per-model-family provider order.
 - **Trust boundary:** `[[on]]` handlers run unattended outside harness sandboxes. Never copy untrusted commands into `[[on]]`.
 - **Prompt template overrides:** Run `wavedev prompts copy <role>` and edit `~/.config/wavedev/prompts/<role>.md`. Use `--dir <wave>/.wavedev/prompts/` or `--dir <dir>/wavedev-prompts/` for narrower overrides without changing `chats.<name>.prompt`.
+- **Role prompts:** Add role includes before chat includes. A higher layer replaces the include list for the same key. The chat `prompt` wins over the role `prompt`; `ask` keeps its question template. On approval, a resumed plan chat receives only missing impl includes, not an impl template.
 
 ## Recipes
 

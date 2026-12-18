@@ -43,7 +43,7 @@ In one compact message:
 - **Wave location:** suggest `waves_dir = "~/waves"` in the user config so `wavedev plan auth` and `wavedev up auth` use `~/waves/auth` outside the repo.
 - **Role models:** e.g. strong model for planner/plan/review, fast one for impl, cheap one for manager.
 - **Profiles:** 2–3 named profiles (e.g. `default`, `fast` with `plan = false`, `deep` with `isolation = "guide"`).
-- **Rules:** wire existing personal rules into `include` / `commit.rules`.
+- **Rules:** use `[role_overrides.<role>]` `include` for role-specific rules, `[chats.<name>]` `include` for rules tied to a chat profile, and `commit.rules` for commit policy.
 - **Native settings:** `[chats.<name>.config]` (omp `prewalk`, Claude `hooks`, Codex `-c` overrides).
 - **Notifications:** `[[on]]` handlers (`ntfy`, `osascript`/`notify-send`).
 

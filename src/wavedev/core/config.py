@@ -116,14 +116,19 @@ def resolve(wave: Path, guide_meta: dict | None = None, overrides: dict | None =
     return config | definitions
 
 
+def _role_override(cfg: dict, role: str) -> dict:
+    override = (cfg.get("role_overrides") or {}).get(role, {})
+    if not isinstance(override, dict):
+        raise WavedevError(f"role_overrides.{role} must be a table")
+    return override
+
+
 def resolve_role_chat(cfg: dict, role: str) -> tuple[str, dict]:
     profile = cfg["roles"].get(role)
     if profile not in cfg["chats"]:
         raise WavedevError(f"unknown chat profile: {profile}")
     settings = dict(cfg["chats"][profile])
-    override = (cfg.get("role_overrides") or {}).get(role) or {}
-    if not isinstance(override, dict):
-        raise WavedevError(f"role_overrides.{role} must be a table")
+    override = _role_override(cfg, role)
     if override.get("harness"):
         settings["harness"] = override["harness"]
     model = override.get("model")
@@ -140,6 +145,20 @@ def resolve_role_chat(cfg: dict, role: str) -> tuple[str, dict]:
     return profile, settings
 
 
+def role_prompt(cfg: dict, role: str, chat_settings: dict) -> dict:
+    override = _role_override(cfg, role)
+    role_includes = override.get("include", [])
+    chat_includes = chat_settings.get("include", [])
+    for includes in (role_includes, chat_includes):
+        if not isinstance(includes, list) or not all(isinstance(item, str) for item in includes):
+            raise WavedevError(f"include for role {role} must be a list of text or @path entries")
+    # Keep the ask template so the fork always receives the question.
+    prompt = "" if role == "ask" else chat_settings.get("prompt") or override.get("prompt", "")
+    if not isinstance(prompt, str):
+        raise WavedevError(f"prompt for role {role} must be text or an @path")
+    return {"include": role_includes + chat_includes, "prompt": prompt}
+
+
 _PROFILE_FLAGS = {"plan": True, "isolation": "none", "code_changes": True, "auto_manager": True}
 
 
@@ -148,11 +167,13 @@ def _describe_roles(cfg, overrides=None):
     for role in ("planner", "manager", "plan", "impl", "review", "ask"):
         try:
             profile, settings = resolve_role_chat(cfg, role)
+            prompt = role_prompt(cfg, role, settings)
             changed = bool((cfg.get("role_overrides") or {}).get(role)
                            or overrides and (overrides.get("roles") or {}).get(role))
         except WavedevError:
             profile, settings, changed = cfg["roles"].get(role), {}, False
-        roles[role] = {"chat": profile, "harness": settings.get("harness"), "model": settings.get("model")}
+            prompt = {"include": [], "prompt": ""}
+        roles[role] = {"chat": profile, "harness": settings.get("harness"), "model": settings.get("model"), **prompt}
         if overrides is not None:
             roles[role]["overridden"] = changed
     return roles
@@ -191,6 +212,9 @@ def format_summary(info: dict) -> str:
     def chat(body):
         return f"harness={body['harness'] or '-'} model={body['model'] or '-'}"
 
+    def prompt_ref(value):
+        return value if value.startswith("@") else f"text({len(value)} chars)"
+
     guide = f"  guide {info['guide']}" if info["guide"] else ""
     lines = [
         f"Wave {info['wave']}{guide}  {info['wave_path']}",
@@ -200,7 +224,11 @@ def format_summary(info: dict) -> str:
     ]
     for role, body in info["roles"].items():
         marker = " (overridden)" if body["overridden"] else ""
-        lines.append(f"  {role}: {body['chat']} ({chat(body)}){marker}")
+        includes = ",".join(map(prompt_ref, body["include"]))
+        options = f" include={includes}" if includes else ""
+        if body["prompt"]:
+            options += f" prompt={prompt_ref(body['prompt'])}"
+        lines.append(f"  {role}: {body['chat']} ({chat(body)}){options}{marker}")
     if info["overrides"]:
         lines.append("Guide overrides:")
         lines.extend(f"  {key}={value}" for key, value in info["overrides"].items())

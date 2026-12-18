@@ -67,6 +67,8 @@ outside the harness sandbox. Only a human at the CLI may register them.
   (e.g. `planner`, `manager`, `plan`, `impl`, `review`) and edit `~/.config/wavedev/prompts/<name>.md`.
   Add `--dir <wave>/.wavedev/prompts` for a wave-only copy. Delete the copy to
   restore the next applicable template, or stock if no other override applies.
+  Put role-specific rules in `[role_overrides.<role>]` `include` rather than duplicating
+  them across chat profiles. See `wavedev docs profiles` for ordering and precedence.
 - **Config and profiles:** Edit `~/.config/wavedev/config.toml`, a directory's `wavedev.toml`,
   or `<wave>/.wavedev/config.toml`. Use **`wavedev-onboarding`** to redesign profiles, roles, or hooks.
 - **Custom frontends or harnesses:** Use **`wavedev-adapter`**.

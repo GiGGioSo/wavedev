@@ -4,6 +4,8 @@ from string import Template
 
 from . import config, store
 
+APPROVED = "Plan approved. Implement it."
+
 
 def content(wave: Path, value: str) -> str:
     return (wave / value[1:]).read_text(encoding="utf-8") if value.startswith("@") else value
@@ -33,3 +35,22 @@ def render(wave, name, cfg, chat_settings, variables) -> str:
     if name in ("plan", "impl") and cfg["commit"]["instruct"] and cfg["commit"]["rules"]:
         parts.append(content(wave, cfg["commit"]["rules"]))
     return Template("\n\n".join(parts)).safe_substitute(variables)
+
+
+def handoff_includes(wave, cfg, plan_settings, impl_settings) -> list[str]:
+    """Return only include texts newly introduced by the impl role or chat."""
+    includes = config.role_prompt(cfg, "impl", impl_settings)["include"]
+    if not includes:
+        return []
+    seen = {content(wave, item) for item in config.role_prompt(cfg, "plan", plan_settings)["include"]}
+    extra = []
+    for item in dict.fromkeys(includes):
+        text = content(wave, item)
+        if text.strip() and text not in seen:
+            seen.add(text)
+            extra.append(text)
+    return extra
+
+
+def approval(extra: list[str], variables: dict) -> str:
+    return Template("\n\n".join([APPROVED, *extra])).safe_substitute(variables)

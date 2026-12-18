@@ -92,7 +92,7 @@ def start(wave, gids, route, caller):
                 raise WavedevError(f"guide {gid} is not done")
             gcfg = guides.settings(wave, guide)
             profile, settings = config.resolve_role_chat(gcfg, "review")
-            key = profile, settings.get("harness"), settings.get("model")
+            key = profile, settings.get("harness"), settings.get("model"), config.role_prompt(gcfg, "review", settings)
             if review_key is None:
                 review_key, cfg = key, gcfg
             elif key != review_key:

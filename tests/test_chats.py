@@ -49,9 +49,27 @@ def test_hooks_transition_plan_and_route_answer(wave, fake_frontend):
     assert pane["typed"][-1] != "choice $2"
 
 
+@pytest.fixture
+def detached_respawns(monkeypatch):
+    # Deliver detached approval hooks explicitly, leaving git and other subprocesses alone.
+    scheduled = []
+    popen = subprocess.Popen
+
+    def defer_respawn(argv, **kwargs):
+        if argv[-3:] == ["hook", "fake", "respawn"]:
+            scheduled.append(kwargs["env"]["WAVEDEV_CHAT"])
+        else:
+            return popen(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", defer_respawn)
+    return scheduled
+
+
 @pytest.mark.parametrize("harness", ["fake", "other"])
-def test_approval_respawns_for_role_overrides_on_same_profile(wave, harness, monkeypatch):
+def test_approval_respawns_for_role_overrides_on_same_profile(wave, harness, detached_respawns):
     (wave / "01_feature.md").touch()
+    with (wave / ".wavedev/config.toml").open("a") as out:
+        out.write('\n[role_overrides.impl]\nprompt = "impl template"\ninclude = ["impl rule"]\n')
     if harness == "other":
         adapter = Path.home() / ".config/wavedev/adapters/harness/other.py"
         adapter.parent.mkdir(parents=True)
@@ -60,15 +78,8 @@ def test_approval_respawns_for_role_overrides_on_same_profile(wave, harness, mon
     cid, = chats.start_guides(wave, ["01"], by=None, overrides=overrides)
     original = chats.read(wave, cid)
     assert original["model"] == "opus:high" and original["harness"] == "fake"
-    # Deliver the detached hook below, after inspecting the pending transition.
-    popen = subprocess.Popen
-
-    def defer_respawn(argv, **kwargs):
-        if argv[-3:] != ["hook", "fake", "respawn"]:
-            return popen(argv, **kwargs)
-
-    monkeypatch.setattr(subprocess, "Popen", defer_respawn)
     native(wave, cid, "plan.approved", {"plan": "approved"})
+    assert detached_respawns == [cid]
     assert store.read_json(wave / ".wavedev/local/handles.json")[cid]["respawn"] is True
     native(wave, cid, "respawn", {})
     current = guides.load_state(wave, "01")["chats"][-1]
@@ -76,7 +87,68 @@ def test_approval_respawns_for_role_overrides_on_same_profile(wave, harness, mon
     assert impl["role"] == "impl" and impl["profile"] == original["profile"]
     assert (impl["model"], impl["harness"]) == ("opus:medium", harness)
     assert (current == cid) == (harness == "fake")
-    assert ("resume" if current == cid else "start") in (wave / f".wavedev/local/run/{current}.sh").read_text()
+    script = (wave / f".wavedev/local/run/{current}.sh").read_text()
+    if harness == "fake":
+        assert f"resume {cid} --prompt" in script
+        assert "Plan approved. Implement it.\n\nimpl rule" in script and "impl template" not in script
+    else:
+        assert f"start {current} --prompt" in script
+        assert "impl template\n\nimpl rule" in script
+
+
+def test_approval_hands_over_missing_impl_includes(wave):
+    (wave / "01_feature.md").touch()
+    (wave / "shared.md").write_text("shared rule")
+    with (wave / ".wavedev/config.toml").open("a") as out:
+        out.write("""
+[profiles.default.roles]
+impl = "builder"
+[chats.builder]
+harness = "fake"
+model = "opus:high"
+include = ["impl chat rule", "shared rule", "impl role rule $guide"]
+prompt = "new impl template"
+[role_overrides.plan]
+include = ["@shared.md"]
+[role_overrides.impl]
+include = ["impl role rule $guide", "shared rule"]
+prompt = "role impl template"
+""")
+    cid, = chats.start_guides(wave, ["1"], by=None)
+    assert "shared rule" in (wave / f".wavedev/local/run/{cid}.sh").read_text()
+
+    chats.impl(wave, "1", by="planner")
+
+    script = (wave / f".wavedev/local/run/{cid}.sh").read_text()
+    assert f"resume {cid} --prompt" in script
+    assert "Plan approved. Implement it.\n\nimpl role rule 01\n\nimpl chat rule" in script
+    assert script.count("impl role rule 01") == 1
+    assert "shared rule" not in script and "impl template" not in script
+
+
+@pytest.mark.parametrize("already_in_plan", [False, True])
+def test_native_approval_resumes_only_for_missing_impl_includes(wave, detached_respawns, already_in_plan):
+    (wave / "01_feature.md").touch()
+    with (wave / ".wavedev/config.toml").open("a") as out:
+        out.write(f"""
+[role_overrides.impl]
+include = ["impl rule"]
+[role_overrides.plan]
+include = {json.dumps(["impl rule"] if already_in_plan else [])}
+""")
+    cid, = chats.start_guides(wave, ["1"], by=None)
+    native(wave, cid, "plan.approved", {"plan": "approved"})
+    assert guides.load_state(wave, "01")["phase"] == "impl"
+    script = wave / f".wavedev/local/run/{cid}.sh"
+    if already_in_plan:
+        assert detached_respawns == []
+        assert f"start {cid} --prompt" in script.read_text()
+    else:
+        assert detached_respawns == [cid]
+        native(wave, cid, "respawn", {})
+        text = script.read_text()
+        assert f"resume {cid} --prompt" in text
+        assert "Plan approved. Implement it.\n\nimpl rule" in text
 
 
 def test_open_adopted_planner_only_reuses_own_live_pane(wave, monkeypatch):
@@ -152,7 +224,11 @@ harness = "{harness}"
 model = "query-model"
 args = ["--interactive"]
 prompt = "replaced role template"
+include = ["ask chat rule"]
 env = {{PROFILE_ENV = "query", WAVEDEV_CHAT = "forbidden"}}
+[role_overrides.ask]
+prompt = "replaced ask template"
+include = ["ask role rule"]
 ''')
     monkeypatch.setenv("WAVEDEV_WAVE", str(wave))
     monkeypatch.delenv("PROFILE_ENV", raising=False)
@@ -161,6 +237,7 @@ env = {{PROFILE_ENV = "query", WAVEDEV_CHAT = "forbidden"}}
     question = "What about '$x' and $(whoami)?"
     answer = json.loads(chats.ask(wave, "1", question))
     assert question in answer["prompt"] and cid in answer["prompt"]
+    assert answer["prompt"].endswith("ask role rule\n\nask chat rule" if harness == "fake" else "ask role rule")
     assert answer["session"] == record["session"] and answer["cwd"] == record["cwd"]
     assert answer["wave_env"] == [] and answer["unlocked"]
     expected = ("query-model", "query") if harness == "fake" else (record["model"], None)
@@ -291,6 +368,33 @@ def test_prompt_layering_includes_and_commit_rules(wave):
     (local / "impl.md").write_text("wave")
     assert prompts.render(wave, "impl", cfg, {}, variables).startswith("wave")
     assert prompts.render(wave, "impl", cfg, {"prompt": "@personal"}, variables).startswith("include 03")
+
+
+@pytest.mark.parametrize(("extra", "env", "expected"), [
+    ("", {}, ("stock 01", "role 01")),
+    ("", {"WAVEDEV_CHATS__DEFAULT__INCLUDE": '["chat $guide"]'}, ("stock 01", "role 01", "chat 01")),
+    ('prompt = "role template"', {}, ("role template", "role 01")),
+    ('prompt = "role template"', {"WAVEDEV_CHATS__DEFAULT__PROMPT": "chat template"}, ("chat template", "role 01")),
+    ('[profiles.fast.role_overrides.impl]\ninclude = ["fast rule"]\nprompt = "@fast.md"',
+     {"WAVEDEV_PROFILE": "fast"}, ("fast template", "fast rule")),
+])
+def test_role_prompt_layers_at_launch(wave, monkeypatch, extra, env, expected):
+    (wave / "01_feature.md").write_text("---\nplan: false\n---\n")
+    (wave / "role.md").write_text("role $guide")
+    (wave / "fast.md").write_text("fast template")
+    templates = wave / ".wavedev/prompts"
+    templates.mkdir(exist_ok=True)
+    (templates / "impl.md").write_text("stock $guide")
+    with (wave / ".wavedev/config.toml").open("a") as out:
+        out.write(f'\n[role_overrides.impl]\ninclude = ["@role.md"]\n{extra}\n')
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+
+    cid, = chats.start_guides(wave, ["1"], by=None)
+
+    script = (wave / f".wavedev/local/run/{cid}.sh").read_text()
+    prompt = "\n\n".join(expected)
+    assert f"--prompt {shlex.quote(prompt)} 3<&0" in script
 
 
 def test_read_refuses_record_with_wrong_identity(wave):
