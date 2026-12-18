@@ -22,14 +22,15 @@ _TOOLS = {
             {"target": _STRING, "question": _STRING}, {}),
     "send": ("Send text, review findings, or a guide update to a chat or guide.", {"target": _STRING},
              {"text": _STRING, "findings": _STRING, "guide_update": {"type": "boolean"}}),
-    "record_change": ("Record an amend, add, split, merge, drop or index change.",
-                      {"kind": _STRING, "guides": _STRINGS, "why": _STRING},
+    "record_change": ("Record a guide or index change. Use amend for guide edits and index for index edits.",
+                      {"kind": {"type": "string", "enum": list(history.KINDS)}, "guides": _STRINGS, "why": _STRING},
                       {"question": _STRING, "split_from": _STRING, "merged_into": _STRING}),
     "why": ("Set the reason for a recorded change.", {"change": _STRING, "text": _STRING}, {}),
     "changes": ("List recorded changes, optionally for one guide.", {}, {"guide": _STRING}),
     "set": (f"Override a guide setting ({guides.ALLOWED_SETTINGS_TEXT}).",
             {"guide": _STRING, "key": _STRING, "value": _STRING}, {}),
-    "layout": ("Arrange live chats in tabs, side, stack or tiled mode.", {"mode": _STRING}, {"chats": _STRINGS}),
+    "layout": ("Arrange live chats in tabs, side, stack or tiled mode.",
+               {"mode": {"type": "string", "enum": list(chats.LAYOUTS)}}, {"chats": _STRINGS}),
     "start": ("Start workers for the specified guides. When plan=true, starts in the plan role first "
               "(switching to impl on approval). Pass model/harness to override both plan and impl, "
               "or overrides for specific roles (roles.plan.model, roles.impl.model).",
@@ -37,12 +38,14 @@ _TOOLS = {
                                      "model": _STRING, "harness": _STRING,
                                      "overrides": {"type": "object", "additionalProperties": _STRING}}),
     "impl": ("Approve a guide's plan and enter implementation.", {"guide": _STRING}, {}),
-    "review": ("Review completed guides.", {"guides": _STRINGS}, {"route": _STRING}),
+    "review": ("Review completed guides.", {"guides": _STRINGS},
+               {"route": {"type": "string", "enum": list(reviews.ROUTES)}}),
     "when": ("Run a wavedev command once a guide condition matches.",
              {"guides": _STRINGS, "event": _STRING, "run": _STRINGS}, {}),
     "triggers": ("List active triggers.", {}, {}),
     "cancel_trigger": ("Cancel an active trigger.", {"id": _COUNT}, {}),
-    "prune": ("Close selected chats, or idle and done workers when omitted.", {}, {"chats": _STRINGS}),
+    "prune": ("Close selected chats, or only workers of done guides and finished reviewers when omitted.",
+              {}, {"chats": _STRINGS}),
     "reopen": ("Resume a closed chat.", {"target": _STRING}, {}),
     "commit_propose": ("List dirty edited paths and shared candidates.", {"guide": _STRING}, {}),
     "commit": ("Commit the selected paths and claim the commit.", {"guide": _STRING, "paths": _STRINGS,
@@ -94,6 +97,8 @@ def _validate(name, args):
             valid = isinstance(value, str)
         if not valid:
             raise WavedevError(f"invalid {key}: expected {kind}")
+        if (choices := fields[key].get("enum")) is not None and value not in choices:
+            raise WavedevError(f"invalid {key}: {value}; expected one of: {', '.join(choices)}")
 
 
 def _commit_tool(wave, name, args, caller):
@@ -255,7 +260,5 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
             if name == "report":
                 guides.write_report(wave, gid, args["text"], caller)
                 return f"report for guide {gid} saved"
-            reasons = guides.check_done(wave, gid, finish_by=caller)
-            if reasons:
-                raise WavedevError("\n".join(reasons))
-            return f"guide {gid} is done"
+            claimed = guides.finish(wave, gid, caller)
+            return json.dumps({"guide": gid, "report": str(wave / "reports" / f"{gid}.md"), "auto_claimed": claimed})

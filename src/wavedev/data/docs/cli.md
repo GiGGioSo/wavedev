@@ -20,7 +20,7 @@ A target can be a chat ID such as `planner`, `01-a` or `R1`, or a guide ID for i
 
 ## Inspect and configure
 
-- `status [--all]`: inspect guides, reviews and waiting chats.
+- `status [--all]`: inspect guides, waiting chats, ongoing reviews and finished reviews with chats still open.
 - `events [--since SEQ] [--limit N]`: recent events, or events after a sequence number.
 - `config [GUIDE] [--json]`: inspect merged settings, role assignments, profiles and chats.
 - `docs [PAGE | search WORD ...] [--limit N] [--json]`: list pages, read one or search sections.
@@ -52,7 +52,8 @@ wavedev config 01
 - `send TARGET TEXT ...`: send a message, not a plan approval or permission response.
 - `send TARGET --guide-update`: relay an amended guide. `send TARGET --findings R1`: relay review findings.
 - `layout tabs|side|stack|tiled [CHAT ...]`: arrange live chats.
-- `prune [CHAT ...]`: close named chats, or idle and done workers by default.
+- `prune [CHAT ...]`: close named chats. With no arguments, close only workers of done guides
+  and finished reviewers. Idle workers of unfinished guides stay open.
 - `reopen TARGET`: resume a closed chat through the frontend.
 
 ## Changes and review
@@ -61,7 +62,7 @@ wavedev config 01
   record an `amend`, `add`, `split`, `merge`, `drop` or `index` change.
 - `changes [GUIDE]`: inspect history. `why CHANGE TEXT ...`: supply a change reason.
 - `review GUIDE ... [--route none|each]`: review completed guides, optionally routing sections to workers.
-- `findings`: read the current review's findings from standard input in a review chat.
+- `findings`: submit the current review's final findings from standard input in a review chat.
 - `commits GUIDE [--add REF ...] [--remove SHA ...]`: list or change commit claims.
 - `worktree remove [ID] [--delete-branch]`: remove a guide or shared wave worktree.
   Branch deletion is forced when requested; integrate the work first.
@@ -84,5 +85,8 @@ wavedev config 01
 ## Harness integration
 
 Adapters use `hook HARNESS NATIVE` for native events and `mcp --chat ID` for stdio tools.
-`tool --list` lists tools for the calling chat. `tool NAME --json` reads arguments from stdin.
-These tool commands require `WAVEDEV_WAVE` and `WAVEDEV_CHAT`; prefer the attached chat tools.
+`tool --list` and `tool NAME --json` are adapter plumbing and require `WAVEDEV_WAVE` and
+`WAVEDEV_CHAT`. The latter reads arguments from stdin and wraps successful output in an `ok`
+envelope with a string `text` field, even when the output is JSON. In a shell, use
+`wavedev question TARGET` for a JSON object or `wavedev events` for a JSON array, without the
+adapter envelope. In a managed chat, prefer the attached tools.

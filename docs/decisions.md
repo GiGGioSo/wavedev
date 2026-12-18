@@ -81,6 +81,7 @@ wavedev is a bet on **generality, extensibility, and extreme user adaptation** o
 - Hooks are registered per launch where the harness allows it. Codex only runs hooks that the user has trusted, so `wavedev setup codex` writes them once into `~/.codex/hooks.json`, where the user trusts them once. They do nothing unless the chat is managed by wavedev (`WAVEDEV_CHAT` is set).
 - **Caller vs. event-subject env separation:** `WAVEDEV_CHAT` always identifies the *caller* running a wavedev process (enforcing role checks on mutating CLI commands), whereas `[[on]]` handlers and `sh` triggers receive `WAVEDEV_EVENT_CHAT` for the chat that emitted the event so trusted user handlers never inherit a worker's restricted role.
 - By default, guide completion, review completion, and a trigger firing or failing produce `[wavedev]` notices. They go to the frontend's status display where supported and to a live manager pane when it can receive text and is not waiting for input. Outbound handlers receive the events. The planner checks state through tools instead of receiving notices.
+- Completion notices tell the manager where to read the report or findings, without requiring a lookup in wave state.
 
 ## Profiles (two levels)
 

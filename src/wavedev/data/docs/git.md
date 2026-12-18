@@ -37,6 +37,9 @@ Use `commit.rules` for inline instructions or an `@path` to a rules file.
 The worker must submit a report and leave its recorded edited paths clean.
 For a code-changing guide, completion requires a claim or unclaimed commits since base.
 `done` claims previously unclaimed commits in the range; it does not steal other guides' claims.
+Guides running concurrently in the same checkout or shared worktree can claim each other's commits.
+`done` returns the SHAs it auto-claimed, and the completion notice shows their short forms.
+Use `isolation = "guide"` for concurrent guides, or correct attribution with `commits`.
 
 Planner and manager tools can help resolve attribution:
 

@@ -46,7 +46,7 @@ If the planner isn't running interactively, tell the user to run `wavedev open p
 
 | Command | Purpose |
 | --- | --- |
-| `wavedev status [--all]` | Inspect guide progress, reviews, and questions. |
+| `wavedev status [--all]` | Inspect progress, questions, ongoing reviews and finished reviewers whose chats are still open. |
 | `wavedev use <wave_dir>` | Switch the repo's active wave. An existing local wave wins over `waves_dir`. |
 | `wavedev enter [--no-manager]` | Return to the wave session and focus the planner. |
 | `wavedev config [guide] [--json]` | Inspect resolved settings, profiles and roles. |
@@ -57,6 +57,7 @@ If the planner isn't running interactively, tell the user to run `wavedev open p
 | `wavedev events` | Read recent wave events. |
 | `wavedev changes` | Inspect recorded guide and index changes. |
 | `wavedev triggers` | List active triggers. |
+| `wavedev prune [CHAT ...]` | Close named chats, or only workers of done guides and finished reviewers if none are named. |
 
 Shell triggers (`wavedev when <guides> <event> --sh "<cmd>"`) run unattended
 outside the harness sandbox. Only a human at the CLI may register them.

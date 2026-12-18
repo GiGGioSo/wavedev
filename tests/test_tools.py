@@ -61,6 +61,15 @@ def test_planner_amend_reaches_worker_once(wave, fake_frontend):
         tools.call(wave, "send", update, planner)
 
 
+def test_record_change_rejects_unknown_kind_with_valid_list(wave):
+    schema, = tools.schemas(["record_change"])
+    kinds = schema["inputSchema"]["properties"]["kind"]["enum"]
+    assert set(kinds) == {"amend", "add", "split", "merge", "drop", "index"}
+    with pytest.raises(WavedevError) as exc:
+        tools.call(wave, "record_change", {"kind": "edit", "guides": ["01"], "why": "Correct the guide"}, None)
+    assert ", ".join(kinds) in str(exc.value)
+
+
 def test_set_records_effective_value_and_keeps_frozen_isolation(wave):
     (wave / "01_task.md").write_text("---\nplan: false\ncommit:\n  instruct: false\n---\n")
     manager = chats.start_chat(wave, "manager")["id"]

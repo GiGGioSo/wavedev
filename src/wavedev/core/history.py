@@ -9,6 +9,8 @@ from pathlib import Path
 
 from . import WavedevError, config, store
 
+KINDS = ("amend", "add", "split", "merge", "drop", "index")
+
 _EXCLUDE = "*\n!00_*.md\n![0-9][0-9]_*.md\n!reports/\n!reports/*.md\n!findings/\n!findings/*.md\n"
 _TRACKED = (":(glob)[0-9][0-9]_*.md", ":(glob)reports/*.md", ":(glob)findings/*.md")
 _HEX40 = re.compile(r"[0-9a-f]{40}")
@@ -246,8 +248,8 @@ def record(wave, kind, guides: list[str], why: str, by: dict, question: dict | N
            split_from: str | None = None, merged_into: str | None = None) -> dict:
     from .wave import load_guides, set_front_matter
 
-    if kind not in ("amend", "add", "split", "merge", "drop", "index"):
-        raise WavedevError(f"invalid change kind: {kind}")
+    if kind not in KINDS:
+        raise WavedevError(f"invalid change kind: {kind}; expected one of: {', '.join(KINDS)}")
     why = _reason(why)
     split_from = _gid(split_from) if split_from is not None else None
     merged_into = _gid(merged_into) if merged_into is not None else None

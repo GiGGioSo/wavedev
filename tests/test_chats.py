@@ -303,6 +303,7 @@ def test_prune_done_and_send_reopen(wave, fake_frontend):
     chats.start_chat(wave, "planner")
     with pytest.raises(WavedevError):
         chats.start_chat(wave, "manager")
+    events.emit(wave, "chat.idle", "03", cid)
     assert chats.prune(wave, None, by=None) == []
     events.emit(wave, "guide.done", "03", cid, {"head": git.head(git.repo(wave))})
     old = chats.handle(wave, cid)
@@ -316,9 +317,10 @@ def test_prune_done_and_send_reopen(wave, fake_frontend):
     assert old != chats.handle(wave, cid)
     script = Path(panes[chats.handle(wave, cid)]["argv"][1])
     assert "resume" in script.read_text() and "inspect again" in script.read_text()
-    assert panes[chats.handle(wave, "manager")]["typed"] == ["[wavedev] guide.done 03"]
+    notice = panes[chats.handle(wave, "manager")]["typed"]
+    assert len(notice) == 1 and str(wave / "reports/03.md") in notice[0]
     assert panes[chats.handle(wave, "planner")]["typed"] == []
-    assert fake_frontend()["status"] == ["[wavedev] guide.done 03"]
+    assert fake_frontend()["status"] == notice
 
 
 def test_wrapper_runs_exit_hook_and_logs_bad_input(wave, monkeypatch):

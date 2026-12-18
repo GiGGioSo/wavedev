@@ -2,6 +2,6 @@ Review $guides for wave $wave. Inspect the combined diff at $diff and surroundin
 
 - Focus on bugs, regressions, edge cases, and acceptance gaps rather than style nitpicks.
 - Finish with findings(text), not a direct file edit. Include exactly one `## <id>` heading per reviewed guide and `## unrelated` for other findings. Use one top-level bullet per finding; leave sections empty when there are none. Only guide sections can be routed to workers.
-- Stay available for follow-up discussion; if discussion changes the findings, call findings(text) again.
+- Submit findings only once, when they are final. Discuss any follow-up in this chat.
 
 $snapshots

@@ -15,8 +15,10 @@ from .core import (
     docs,
     git,
     guides,
+    history,
     mcp,
     migrate,
+    reviews,
     store,
     tools,
     triggers,
@@ -363,7 +365,7 @@ def main(argv=None) -> int:
     mode.add_argument("--json", action="store_true")
     review = command("review", "review completed guides")
     review.add_argument("guides", nargs="+")
-    review.add_argument("--route", choices=("none", "each"), default="none")
+    review.add_argument("--route", choices=reviews.ROUTES, default="none")
     command("findings", "submit the current review's findings from stdin")
     when = command("when", "register a one-shot trigger")
     when.add_argument("condition", nargs="+", metavar="GUIDE ... EVENT")
@@ -399,7 +401,7 @@ def main(argv=None) -> int:
     send.add_argument("text", nargs="*", default=argparse.SUPPRESS)
     send.add_argument("--guide-update", action="store_true")
     change = command("record_change", "record a guide or index change")
-    change.add_argument("kind")
+    change.add_argument("kind", choices=history.KINDS)
     change.add_argument("guides", nargs="+")
     change.add_argument("--why", required=True)
     change.add_argument("--question", default=argparse.SUPPRESS)
@@ -417,7 +419,7 @@ def main(argv=None) -> int:
     peek = command("peek", "show a chat's screen")
     peek.add_argument("target")
     peek.add_argument("--lines", type=int, default=40)
-    command("prune", "close selected chats or idle and done workers").add_argument("chats", nargs="*")
+    command("prune", "close selected chats or only finished workers and reviewers").add_argument("chats", nargs="*")
     command("reopen", "resume a closed chat").add_argument("target")
     worktree = command("worktree", "manage wave worktrees").add_subparsers(required=True)
     remove = worktree.add_parser("remove", parents=[common])

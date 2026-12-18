@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from wavedev.core import WavedevError, chats, git, guides, history, reviews, store, tools
+from wavedev.core.wave import status_text
 
 
 def worker(wave, gid, settings="code_changes: false"):
@@ -112,6 +113,7 @@ def test_validates_snapshots_and_routes_only_nonempty_guide_sections(wave, fake_
     result = json.loads(tools.call(wave, "findings", {"text": text}, rid))
     assert result["counts"] == {"01": 2, "02": 0, "unrelated": 1}
     assert result["status"] == "done" and result["done"]
+    assert result["findings"] == str(path)
     assert path.read_text() == text
     assert subprocess.check_output(["git", "--git-dir", str(wave / ".wavedev/history.git"), "show",
                                     f"{history.head(wave)}:findings/{rid}.md"], text=True) == text
@@ -119,6 +121,14 @@ def test_validates_snapshots_and_routes_only_nonempty_guide_sections(wave, fake_
     prompt = (wave / ".wavedev/local/run/01-a.sh").read_text()
     assert "First defect" in prompt and "Second defect" in prompt and "Manager only" not in prompt
     assert [guides.load_state(wave, gid)["phase"] for gid in gids] == ["impl", "done"]
+    reviewer_pane = chats.handle(wave, rid)
+    status = status_text(wave)
+    assert f"review done: {rid}" in status and f"findings/{rid}.md" in status
+    notices = fake_frontend()["panes"][chats.handle(wave, manager)]["typed"]
+    assert any("review.done" in notice and str(path) in notice for notice in notices)
+    assert set(chats.prune(wave, None, manager)) == {"02-a", rid}
+    assert not fake_frontend()["panes"][reviewer_pane]["alive"]
+    assert f"review done: {rid}" not in status_text(wave)
     rows = store.read_jsonl(wave / ".wavedev/events.jsonl")
     lifecycle = [r for r in rows if r["name"] in ("review.started", "review.done", "findings.sent")]
     assert [(r["name"], r["chat"]) for r in lifecycle] == [("review.started", rid), ("review.done", rid),

@@ -19,7 +19,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from types import ModuleType
 from uuid import uuid4
 
-from . import WavedevError, config, events, git, guides, prompts, store, tools
+from . import WavedevError, config, events, git, guides, prompts, store
 from .wave import status_text
 
 # -P: never import a same-named module from the chat cwd (the project checkout).
@@ -122,6 +122,8 @@ def _guide(wave, gid, active=False):
 
 
 def _context(wave, record, cfg, phase):
+    from . import tools
+
     cid, role = record["id"], record["role"]
     cwd = Path(record["cwd"])
     if cfg["repo"]:
@@ -824,21 +826,34 @@ def layout(wave: Path, mode: str, targets: list[str] | None) -> list[str]:
 
 
 def prune(wave, chat_ids: list[str] | None, by) -> list[str]:
-    targets = chat_ids if chat_ids is not None else sorted(p.stem for p in (store.wavedev_dir(wave) / "chats").glob("*.json"))
+    directory = store.wavedev_dir(wave)
+    targets = chat_ids if chat_ids is not None else sorted(p.stem for p in (directory / "chats").glob("*.json"))
     closed = []
     for target in targets:
         with store.lock(wave):
-            chat, cfg, record = _current(wave, target)
-            if chat_ids is None and (not chat.guide or (chat.phase != "done" and record["status"] != "idle")):
-                continue
-            local = _local(wave, chat.id)
+            cid = resolve_target(wave, target)
+            record = read(wave, cid)
+            guide = _guide(wave, record["guide"])
+            if chat_ids is None:
+                if guide:
+                    if guide.status != "active" or guides.load_state(wave, guide.id)["phase"] != "done":
+                        continue
+                elif record["role"] == "review":
+                    review = store.read_json(directory / "reviews" / f"{cid}.json")
+                    if review is None or review["status"] != "done":
+                        continue
+                else:
+                    continue
+            local = _local(wave, cid)
             pane = local.get("handle")
-            frontend = _frontend(wave, cfg, local)
-            if not pane or not frontend.alive(pane):
+            if not pane:
+                continue
+            frontend = _frontend(wave, guides.settings(wave, guide), local)
+            if not frontend.alive(pane):
                 continue
             frontend.close(pane)
-            events._record(wave, "chat.ended", chat.guide, chat.id, {"by": by})
-            closed.append(chat.id)
+            events._record(wave, "chat.ended", record["guide"], cid, {"by": by})
+            closed.append(cid)
     return closed
 
 

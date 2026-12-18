@@ -285,6 +285,14 @@ def test_docs_and_settings_help_without_wave(tmp_path, monkeypatch, capsys):
     assert exc.value.code == 0 and "roles.<role>.model" in capsys.readouterr().out
 
 
+def test_record_change_cli_rejects_unknown_kind_with_valid_list(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["record_change", "edit", "01", "--why", "Correct the guide"])
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert all(kind in error for kind in ("amend", "add", "split", "merge", "drop", "index"))
+
+
 def test_status_catches_drift_and_why_resolves_it(wave, capsys):
     def run(*args):
         assert cli.main(["--wave", str(wave), *args]) == 0

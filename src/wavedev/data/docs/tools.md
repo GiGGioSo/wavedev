@@ -9,10 +9,14 @@ CLI flags are not tool arguments. In omp the read-only `ask` tool is called `wav
 
 - `docs`: list bundled pages, read a page or search sections before guessing behavior.
 - `config`: inspect merged wave settings, optionally for a guide. Check resolved role models before launch.
-- `status`: show progress and waiting chats; `all` includes additional state.
+- `status`: show progress, waiting chats, ongoing reviews and finished reviews with chats still open;
+  `all` includes additional state.
 - `events`: read recent events, or page forward with `since` and `limit`.
 - `peek`: inspect a target screen. `question`: read its pending question or screen.
 - `ask`: pass a `target` and `question` to a read-only fork; the live chat is untouched.
+
+From a shell, use `wavedev question TARGET` or `wavedev events` for direct JSON output.
+`wavedev tool NAME --json` is adapter plumbing; it wraps output in a string `text` field.
 
 ## Planner and manager: launch and configure
 
@@ -47,9 +51,11 @@ Have the user respond to a permission request in the worker's terminal.
 ## Planner and manager: coordinate
 
 - `layout`: arrange live chats as `tabs`, `side`, `stack` or `tiled`.
-- `prune`: close selected chats, or idle and done workers. `reopen`: resume a closed target.
-- `record_change`: record a guide or index edit with kind, guides and reason (`why`).
-  Use `changes` to inspect history and `why` to supply a missing reason.
+- `prune`: close selected chats, or only workers of done guides and finished reviewers when omitted.
+  `reopen`: resume a closed target.
+- `record_change`: record a guide or index edit with `kind` (`amend`, `add`, `split`, `merge`,
+  `drop`, or `index`), guides and reason (`why`). Use `changes` to inspect history and `why`
+  to supply a missing reason.
 - `commit_propose`, `commit`, `commits`: inspect paths, commit selected paths or adjust claims.
 - `review`: start a review of done guides. `route: "each"` routes guide sections to workers;
   the default is `none`. Send a saved section later with `send` and `findings`.
@@ -72,10 +78,12 @@ Ran the validation tests; all passed.
 
 Then call `done` without arguments. Only the current worker can complete an active guide in `impl`.
 Address any missing report, dirty edits or missing work reported by the checks and call `done` again.
+On success, the result includes the `report` path and `auto_claimed` SHAs (empty if no new commits were claimed).
 Ending a turn does not mark a guide done.
 
 ## Reviewers: findings
 
 The review role has only `findings`. Submit `text` with exactly one `## NN` section per reviewed
 guide and a `## unrelated` section. Use a top-level bullet per finding and leave empty sections
-when there are no issues. Only guide sections route to workers. Resubmit if the findings change.
+when there are no issues. Only guide sections route to workers. Submit findings only once;
+the result includes the `findings` path.

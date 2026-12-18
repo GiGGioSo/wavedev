@@ -170,10 +170,17 @@ def _notify(wave, event, cfg):
 
         record = store.read_json(store.wavedev_dir(wave) / "wave.json")
         frontend = chats.load_adapter("frontend", cfg["frontend"], cfg, wave)
+        name, data = event["name"], event["data"]
         detail = event["guide"]
-        if "id" in event["data"] and event["name"] in ("trigger.fired", "trigger.failed"):
-            detail = str(event["data"]["id"])
-        text = f"[wavedev] {event['name']} {detail or ''}".rstrip()
+        if name in ("trigger.fired", "trigger.failed") and "id" in data:
+            detail = str(data["id"])
+        elif name == "guide.done" and detail:
+            detail = f"{detail} {wave / 'reports' / f'{detail}.md'}"
+            if claimed := data.get("auto_claimed"):
+                detail += " auto-claimed " + ",".join(sha[:7] for sha in claimed)
+        elif name == "review.done" and (rid := event["chat"]):
+            detail = f"{rid} {wave / 'findings' / f'{rid}.md'}"
+        text = f"[wavedev] {name} {detail or ''}".rstrip()
         if "type" in frontend.CAPS and cfg["notify"]["manager"] and record["manager"]:
             try:
                 local = chats._local(wave, record["manager"])

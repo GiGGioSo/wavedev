@@ -170,44 +170,55 @@ def write_report(wave: Path, gid: str, text: str, caller: str | None = None) -> 
         history.snapshot(wave)
 
 
-def check_done(wave: Path, gid: str, *, finish_by: str | None = None) -> list[str]:
-    """Without a caller, check only; otherwise check and finish under the same lock."""
+def _check(wave, guide, state, cfg) -> tuple[list[str], list[str], bytes | None, str | None]:
+    gid = guide.id
+    cwd = git.workdir(wave, state, cfg)
+    base, head = state["base"], git.head(cwd)
+    reasons, new = [], []
+    patch = None
+    if not (wave / "reports" / f"{gid}.md").is_file():
+        reasons.append("report missing")
+    if state["phase"] != "impl":
+        reasons.append("guide is not implementing")
+    if cfg["commit"]["instruct"]:
+        if base and head and base != head:
+            claimed = {c["sha"] for s in other_states(wave, gid) for c in s["commits"]}
+            claimed.update(c["sha"] for c in state["commits"])
+            commits = git.run(cwd, "rev-list", "--reverse", f"{base}..{head}").stdout.splitlines()
+            new = [sha for sha in commits if sha not in claimed]
+        if cfg["code_changes"] and not (state["commits"] or new):
+            reasons.append("no claimed or unclaimed commits since base")
+        if git.dirty_paths(cwd, state):
+            reasons.append("edited files have uncommitted changes")
+    else:
+        if base:
+            patch = git.patch(cwd, base, exclude=wave)
+        if cfg["code_changes"] and not patch:
+            reasons.append("no changes since base" if base else "no base commit")
+    return reasons, new, patch, head
+
+
+def check_done(wave: Path, gid: str) -> list[str]:
+    with store.lock(wave):
+        guide = lookup(wave, gid)
+        reasons, _, _, _ = _check(wave, guide, load_state(wave, guide.id), settings(wave, guide))
+        return reasons
+
+
+def finish(wave: Path, gid: str, by: str) -> list[str]:
     with store.lock(wave):
         guide = lookup(wave, gid)
         gid = guide.id
         state = load_state(wave, gid)
-        if finish_by is not None:
-            _require_worker(guide, state, finish_by)
+        _require_worker(guide, state, by)
         cfg = settings(wave, guide)
-        cwd = git.workdir(wave, state, cfg)
-        base, head = state["base"], git.head(cwd)
-        reasons, new = [], []
-        patch = None
-        if not (wave / "reports" / f"{gid}.md").is_file():
-            reasons.append("report missing")
-        if state["phase"] != "impl":
-            reasons.append("guide is not implementing")
-        if cfg["commit"]["instruct"]:
-            if base and head and base != head:
-                claimed = {c["sha"] for s in other_states(wave, gid) for c in s["commits"]}
-                claimed.update(c["sha"] for c in state["commits"])
-                commits = git.run(cwd, "rev-list", "--reverse", f"{base}..{head}").stdout.splitlines()
-                new = [sha for sha in commits if sha not in claimed]
-            if cfg["code_changes"] and not (state["commits"] or new):
-                reasons.append("no claimed or unclaimed commits since base")
-            if git.dirty_paths(cwd, state):
-                reasons.append("edited files have uncommitted changes")
-        else:
-            if base:
-                patch = git.patch(cwd, base, exclude=wave)
-            if cfg["code_changes"] and not patch:
-                reasons.append("no changes since base" if base else "no base commit")
-        if reasons or finish_by is None:
-            return reasons
+        reasons, new, patch, head = _check(wave, guide, state, cfg)
+        if reasons:
+            raise WavedevError("\n".join(reasons))
 
         if new:
             git.update_claims(wave, state, (), new, ())
-            events._record(wave, "commit.claimed", gid, finish_by, {"commits": new})
+            events._record(wave, "commit.claimed", gid, by, {"commits": new})
         if not cfg["commit"]["instruct"] or state["patch"]:
             path = store.wavedev_dir(wave) / "patches" / f"{gid}.patch"
             if patch:
@@ -217,5 +228,5 @@ def check_done(wave: Path, gid: str, *, finish_by: str | None = None) -> list[st
                 path.unlink(missing_ok=True)
             state["patch"] = str(path.relative_to(wave)) if patch else None
             save_state(wave, state)
-        events._record(wave, "guide.done", gid, finish_by, {"head": head})
-    return []
+        events._record(wave, "guide.done", gid, by, {"head": head, "auto_claimed": new})
+    return new

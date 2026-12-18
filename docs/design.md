@@ -196,7 +196,7 @@ commit:
 ```
 
 - `review` skips dropped guides and refuses an empty remaining set or any remaining guide not yet `done` (so `versions` always captures each reviewed guide's `seen.done` SHA).
-- `findings(text)` requires one `## <id>` section per guide and one `## unrelated` section. It saves the findings and marks the review done before routing.
+- `findings(text)` requires one `## <id>` section per guide and one `## unrelated` section. It saves the findings and marks the review done before routing. Submission is final; the result includes the path to `findings/RN.md`.
 - With `--route each`, wavedev sends each non-empty guide section to its worker. Successful delivery returns the guide to `impl`. Delivery errors are reported per guide. The unrelated section stays with the user or manager.
 - `wavedev send <guide> --findings R<n>` sends the guide section from the saved `findings_version`.
 
@@ -345,11 +345,12 @@ stateDiagram-v2
 2. With `commit.instruct = true`:
    - Commits in `base..HEAD` that no other guide has claimed get claimed. At least one total claimed commit is required unless `code_changes = false` (on re-entry from `done` → `impl`, prior claimed commits also satisfy this if no new commits were needed).
    - The guide's `edited` files must have no uncommitted changes.
-   - Under `none` with parallel guides, the user fixes attribution with `wavedev commits 03 --add/--remove <sha>`.
+   - Concurrent guides in the same checkout or shared worktree can claim each other's commits. Use `isolation = "guide"` or fix attribution with `wavedev commits 03 --add/--remove <sha>`.
 3. With `commit.instruct = false`:
    - wavedev saves the diff from `base` to the working tree in `patches/NN.patch`. It includes non-ignored untracked files but excludes the wave directory. An empty diff fails unless `code_changes = false`, in which case wavedev keeps no patch.
    - A shared working tree can include other guides' changes in the patch. Use `guide` isolation to keep patches separate.
 4. `head` is recorded, a version snapshot is taken (`seen.done`), the phase becomes `done`, and `guide.done` is emitted.
+   The result includes the `report` path and `auto_claimed` SHAs from this completion, if any.
 
 If the check fails, the tool returns the reasons to the agent and nothing changes.
 
@@ -367,7 +368,7 @@ If the check fails, the tool returns the reasons to the agent and nothing change
 | `chat.ended` | launch script on process exit, `prune` or a harness switch | |
 | `chat.session_switched` | adapter (omp: a new session inside the same process, e.g. plan approval) | `previous_session`, `session`; applied only when `previous_session` matches the chat's session |
 | `wave.created`, `guide.behind` | core | |
-| `guide.started`, `guide.done` | core | `phase`, `chat`, `by` on start; `head` on completion |
+| `guide.started`, `guide.done` | core | `phase`, `chat`, `by` on start; `head`, `auto_claimed` (newly auto-claimed SHAs) on completion |
 | `change.recorded` | core | `id`, `kind`, `guides` |
 | `message.sent`, `findings.sent`, `guide_update.sent` | core | `by`, plus `review` for findings or `version` for updates |
 | `review.started`, `review.done` | core | `guides`, plus `by` on start or `counts` on completion |
@@ -381,6 +382,7 @@ If the check fails, the tool returns the reasons to the agent and nothing change
 3. Collect and remove the triggers that now match (removing under the lock prevents concurrent events from double-firing a trigger).
 
 After releasing the lock, wavedev starts matching triggers and outbound handlers in detached processes. It does not wait for them to finish. For events matching `notify.events`, it updates the frontend status display if supported. With `notify.manager` enabled, it also sends a notice to a live manager that is not waiting for input, if the frontend can type. Notices never go to the planner.
+Guide and review completion notices name the report or findings path. Guide notices also show any auto-claimed SHAs in short form.
 
 ## 8. Harness adapter interface
 
@@ -481,6 +483,8 @@ On any frontend, `wavedev open <chat>` runs the chat in the current terminal. It
 
 `core/tools.py` defines the tools, checks arguments and enforces chat roles. MCP (`wavedev mcp`) and the omp extension (`wavedev tool <name> --json`) expose the same tools. Most also have CLI commands. `commit_propose`, `commit`, `report` and `done` have no dedicated CLI command.
 
+The `tool NAME --json` adapter command returns text in an envelope. Shell callers should use `wavedev question TARGET` or `wavedev events` for direct JSON output.
+
 | Tool | planner | manager | plan/impl | review |
 |---|---|---|---|---|
 | `status`, `peek(target)`, `events`, `changes` | ✓ | ✓ | | |
@@ -502,10 +506,11 @@ On any frontend, `wavedev open <chat>` runs the chat in the current terminal. It
 
 Notes:
 - **Target resolution:** `target` accepts either a chat ID (`03-a`, `planner`, `R1`) or a guide ID (`03`, resolved to that guide's latest chat).
-- **`status` extras:** after guide rows, `status` lists missing change reasons, open reviews, and chats waiting on a question (`kind`).
+- **`status` extras:** after guide rows, `status` lists missing change reasons, ongoing reviews, finished reviews whose chats have not exited, and chats waiting on a question (`kind`).
 - **Guide settings:** `set` accepts `plan`, `code_changes`, `isolation`, `profile`, `commit.instruct` and the role keys in §5. `start` validates and saves settings for all selected guides before launching workers. Its `overrides` maps keys to strings, e.g. `{"roles.impl.model": ":medium"}`. After implementation starts, `set` refuses isolation changes and profile changes that would move the worktree.
-- **`prune` and `reopen`:** `prune(chats?)` closes the specified chats (or idle/done worker chats when omitted), triggering transcript export; `reopen(target)` reopens a closed chat's pane/session.
+- **`prune` and `reopen`:** `prune(chats?)` closes the specified chats, or only workers of done guides and finished reviewers when omitted. Closing triggers transcript export. `reopen(target)` reopens a closed chat's pane/session.
 - **Recording an amend:** the planner edits guide files with its own edit tool, then calls `record_change`. That takes a version snapshot and writes the entry. An edit without a `record_change` call shows up as drift. Guides are free-form, so only reports and findings have their shape enforced.
+- **Change kinds:** `record_change` lists and validates `amend`, `add`, `split`, `merge`, `drop` and `index` in the tool schema and CLI.
 - **Sending answers:** `send` dismisses a live question form with `dismiss_keys()` before typing. It refuses to answer a pending plan or permission request, even if the pane appears closed. Use `impl` to approve a plan or answer directly in the worker's terminal.
 - **Answer template:** only plain text from the planner uses `answer.md`, which labels the answer as approved by the user.
 - **User confirmation for `commit`:** the commit tool can't enforce it. The manager and planner prompts require showing `commit_propose` output and getting the user's OK first.

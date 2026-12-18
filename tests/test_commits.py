@@ -29,16 +29,18 @@ def test_done_claims_only_unowned_range_and_keeps_claim_on_reentry(wave):
     repo = wave.parent / "repo"
     git(repo, "commit", "-qm", "first change", "--allow-empty")
     sha = git(repo, "rev-parse", "HEAD").decode().strip()
-    tools.call(wave, "done", {}, first)
+    result = json.loads(tools.call(wave, "done", {}, first))
+    assert result["auto_claimed"] == [sha] and result["report"] == str(wave / "reports/01.md")
     assert claims(wave, "01") == [{"sha": sha, "shared_with": []}]
     with pytest.raises(WavedevError, match="commits"):
         tools.call(wave, "done", {}, second)
     assert claims(wave, "02") == [] and guides.load_state(wave, "02")["phase"] == "impl"
     chats.send(wave, "01", "Check the change again", None)
-    tools.call(wave, "done", {}, first)
+    assert json.loads(tools.call(wave, "done", {}, first))["auto_claimed"] == []
     assert guides.load_state(wave, "01")["phase"] == "done"
     rows = store.read_jsonl(wave / ".wavedev/events.jsonl")
     assert [(r["guide"], r["data"]) for r in rows if r["name"] == "commit.claimed"] == [("01", {"commits": [sha]})]
+    assert [r["data"]["auto_claimed"] for r in rows if r["name"] == "guide.done"] == [[sha], []]
     git(repo, "commit", "-qm", "second change", "--allow-empty")
     tools.call(wave, "done", {}, second)
     assert claims(wave, "02") == [{"sha": git(repo, "rev-parse", "HEAD").decode().strip(), "shared_with": []}]

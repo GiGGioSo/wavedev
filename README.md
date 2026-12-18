@@ -118,6 +118,7 @@ Once the guides exist, you can ask the planner or manager to coordinate the work
 | `wavedev question 03` | Read the worker’s pending question. |
 | `wavedev impl 01` | Approve guide 01’s plan and start implementation. |
 | `wavedev review 01 02` | Review both completed guides together. |
+| `wavedev prune` | Close chats for completed guides and finished reviews; leave unfinished work open. |
 | `wavedev enter` | Return to the active wave’s planner. |
 | `wavedev reopen 02` | Resume a closed worker chat. |
 | `wavedev use ~/waves/auth` | Switch the repo’s active wave. |
@@ -133,6 +134,8 @@ With `frontend = "none"`, use `wavedev open planner` or `wavedev open 02` to run
 **Changes to the plan.** Edit a guide yourself or revise it with the planner. `behind v1→v2` means the worker received version 1 and the guide is now at version 2. `wavedev changes 02` lists the change history. `wavedev send 02 --guide-update` sends the diff and the reason to that worker.
 
 **Git isolation.** Workers share your checkout by default (`none`). Before implementation starts, you can give the whole wave a separate worktree (`wave`) or each guide its own branch and worktree (`guide`). Nothing merges automatically. The plan has its own version history in `.wavedev/history.git`, separate from the project’s commits.
+
+Concurrent guides in one checkout can auto-claim each other's commits at `done`. Prefer `isolation = "guide"` for concurrent work, or use `wavedev commits` to fix attribution.
 
 **Reviews and automation.** A reviewer can check related guides together. With `--route each`, wavedev sends each worker only its own findings. Request a review when you’re ready, or schedule it in advance:
 

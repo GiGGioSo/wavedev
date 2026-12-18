@@ -237,6 +237,13 @@ def status_text(wave: Path, show_all: bool = False) -> str:
         review = store.read_json(path)
         if review["status"] == "open":
             lines.append(f"review open: {review['id']} {','.join(review['guides'])} (chat {review['chat']})")
+        elif review["status"] == "done":
+            cid = review["chat"]
+            chat = store.read_json(directory / "chats" / f"{cid}.json")
+            if chat is not None and chat["status"] != "exited":
+                rid = review["id"]
+                lines.append(f"review done: {rid} {','.join(review['guides'])} "
+                             f"findings/{rid}.md (chat {cid} still open; wavedev prune {cid})")
     for path in sorted((directory / "chats").glob("*.json")):
         chat = store.read_json(path)
         if chat["status"] == "waiting" and chat.get("question"):
