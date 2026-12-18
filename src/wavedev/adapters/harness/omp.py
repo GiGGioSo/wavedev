@@ -9,7 +9,7 @@ from wavedev.core.chats import Chat, Launch
 from wavedev.core.config import deep_merge
 
 NAME = "omp"
-CAPS = {"ask", "plan_mode", "question_forms", "plan_capture"}
+CAPS = {"ask", "plan_mode", "question_forms", "plan_capture", "busy_prompt"}
 
 
 def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
@@ -67,7 +67,9 @@ def translate(native: str, payload: dict, chat: Chat) -> list[dict]:
             name = "chat.session_switched"
             data = {"previous_session": payload["previous_session"], "session": payload["session"],
                     "transcript_path": payload.get("transcript_path")}
-        case "agent_start" | "tool_approval_resolved":
+        case "input":
+            name, data = "chat.prompt", {"prompt": payload["text"]}
+        case "tool_approval_resolved":
             name = "chat.prompt"
         case "agent_end":
             name = "chat.idle"

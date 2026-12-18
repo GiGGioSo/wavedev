@@ -89,7 +89,7 @@ def test_combines_only_claimed_commits_and_saved_patches_using_done_versions(wav
     assert b"unclaimed change" not in diff
 
 
-def test_validates_snapshots_and_routes_only_nonempty_guide_sections(wave, fake_frontend):
+def test_validates_snapshots_and_routes_only_nonempty_guide_sections(wave, fake_frontend, ready_chat):
     gids = ["01", "02"]
     for gid in gids:
         tools.call(wave, "done", {}, worker(wave, gid))
@@ -139,14 +139,17 @@ def test_validates_snapshots_and_routes_only_nonempty_guide_sections(wave, fake_
     with pytest.raises(WavedevError):
         reviews.send(wave, "02", rid, None)
     path.write_text("## 01\nChanged after review\n" + headers)
+    ready_chat("01-a")
     assert tools.call(wave, "send", {"target": "01-a", "findings": rid}, manager) == "01-a"
     delivered = fake_frontend()["panes"][chats.handle(wave, "01-a")]["typed"][-1]
     assert "First defect" in delivered and "Manager only" not in delivered
 
 
-def test_one_undeliverable_section_does_not_block_others(wave, fake_frontend):
+def test_one_undeliverable_section_does_not_block_others(wave, fake_frontend, ready_chat):
     for gid in ("01", "02"):
-        tools.call(wave, "done", {}, worker(wave, gid))
+        cid = worker(wave, gid)
+        tools.call(wave, "done", {}, cid)
+        ready_chat(cid)
     rid = reviews.start(wave, ["01", "02"], "each", None)
     (wave / "01_guide.md").write_text("---\nstatus: dropped\n---\n")
     result = reviews.finish(wave, rid, "## 01\n- Blocked\n## 02\n- Still delivered\n## unrelated\n")

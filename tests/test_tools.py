@@ -34,11 +34,12 @@ def test_done_checks_report_and_commits_before_recording_head(wave):
     assert json.loads(tools.call(wave, "events", {"limit": 1}, None)) == events[-1:]
 
 
-def test_planner_amend_reaches_worker_once(wave, fake_frontend):
+def test_planner_amend_reaches_worker_once(wave, fake_frontend, ready_chat):
     path = wave / "01_feature.md"
     path.write_text("---\nplan: false\n---\n# Feature\n")
     planner = chats.start_chat(wave, "planner")["id"]
     worker, = chats.start_guides(wave, ["1"], planner)
+    ready_chat(worker)
     seen = guides.load_state(wave, "01")["seen"]
     assert seen["impl_start"] and seen["impl_start"] == seen["last_sent"]
 
@@ -50,11 +51,14 @@ def test_planner_amend_reaches_worker_once(wave, fake_frontend):
     assert change["question"] == {"chat": worker, "event": question["seq"]}
     assert "behind" in tools.call(wave, "status", {}, planner)
 
-    update = {"target": "01", "guide_update": True}
+    update = {"target": "01", "guide_update": True, "text": "Confirm the bounds too."}
     tools.call(wave, "send", update, planner)
     pane = fake_frontend()["panes"][chats.handle(wave, worker)]
-    assert pane["keys"] == ["Escape"]
-    assert "+Accept unsigned input." in pane["typed"][-1] and amend["why"] in pane["typed"][-1]
+    assert pane["keys"] == ["Escape", "Enter"]
+    delivered, = pane["submitted"]
+    assert amend["why"] in delivered
+    assert delivered.index("+Accept unsigned input.") < delivered.index(update["text"])
+    assert store.last_jsonl(wave / ".wavedev/events.jsonl")["name"] == "guide_update.sent"
     assert guides.load_state(wave, "01")["seen"]["last_sent"] == change["versions"]["01"][1] != seen["last_sent"]
     assert "behind" not in tools.call(wave, "status", {}, planner)
     with pytest.raises(WavedevError, match="not behind"):

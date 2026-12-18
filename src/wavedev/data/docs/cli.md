@@ -42,19 +42,30 @@ wavedev start 01 --plan-model :medium --impl-model sol:high --impl-harness omp
 wavedev config 01
 ```
 
-`impl GUIDE` approves the plan and starts implementation. Use only after approval.
+`impl GUIDE` approves the plan and hands off to implementation, relaunching to leave the
+harness's plan UI. Use it only after the user approves. Native approval with unchanged
+launch settings and no new handoff includes keeps the current chat running.
 
 ## Communicate and arrange
 
-- `peek TARGET [--lines N]`: inspect the screen (default 40 lines).
+- `peek TARGET [--lines N]`: inspect the screen (default 40 lines). Tern includes rendered
+  surfaces; a blank capture is an error.
 - `question TARGET`: read the pending question or screen.
 - `ask TARGET QUESTION ...`: query a read-only fork, leaving the live chat alone.
 - `send TARGET TEXT ...`: send a message, not a plan approval or permission response.
-- `send TARGET --guide-update`: relay an amended guide. `send TARGET --findings R1`: relay review findings.
+- `send TARGET --findings R1`: relay review findings without additional text.
+- `send TARGET [TEXT ...] --guide-update`: relay an amended guide and an optional note
+  after the diff and reasons, as one message.
 - `layout tabs|side|stack|tiled [CHAT ...]`: arrange live chats.
 - `prune [CHAT ...]`: close named chats. With no arguments, close only workers of done guides
   and finished reviewers. Idle workers of unfinished guides stay open.
 - `reopen TARGET`: resume a closed chat through the frontend.
+
+Sends to one chat run in order, waiting up to 30 seconds for a relaunched chat to start
+before typing. `send` dismisses open question forms, not plan or permission prompts.
+The `.sent` event's `confirmed` flag records whether the harness reported submission.
+A busy Claude or Codex chat gets one unconfirmed attempt; a closed chat gets the message
+as an unconfirmed launch prompt on resume.
 
 ## Changes and review
 

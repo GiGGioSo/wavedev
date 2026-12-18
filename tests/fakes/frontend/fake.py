@@ -1,9 +1,10 @@
 import json
 import os
+import shlex
 from contextlib import contextmanager
 from pathlib import Path
 
-from wavedev.core import WavedevError
+from wavedev.core import WavedevError, chats
 
 NAME = "fake"
 CAPS = {"type", "respawn", "status", "layout", "focus"}
@@ -27,7 +28,7 @@ def open(session, chat_id, label, argv, cwd):
 
 def respawn(handle, argv, cwd):
     with state() as data:
-        data["panes"][handle].update(argv=argv, cwd=str(cwd), alive=True)
+        data["panes"][handle].update(argv=argv, cwd=str(cwd), alive=True, draft=None)
     return handle
 
 
@@ -39,11 +40,31 @@ def alive(handle):
 def type_text(handle, text, submit=True):
     with state() as data:
         data["panes"][handle]["typed"].append(text)
+        if not submit:
+            pane = data["panes"][handle]
+            pane["draft"] = (pane.get("draft") or "") + text
 
 
 def keys(handle, *keys):
+    event = None
     with state() as data:
-        data["panes"][handle]["keys"].extend(keys)
+        pane = data["panes"][handle]
+        pane["keys"].extend(keys)
+        if keys == ("Escape",) and not pane.get("silent_dismiss"):
+            event = "chat.prompt", {}
+        elif keys == ("Enter",) and pane.get("draft"):
+            if pane.get("ignore_enter", 0):
+                pane["ignore_enter"] -= 1
+            else:
+                prompt = pane.pop("draft")
+                pane.setdefault("submitted", []).append(prompt)
+                event = "chat.prompt", {"prompt": prompt}
+        script = Path(pane["argv"][1])
+    if event:
+        env = dict(shlex.split(line.removeprefix("export "))[0].split("=", 1)
+                   for line in script.read_text().splitlines() if line.startswith("export WAVEDEV_"))
+        name, payload = event
+        chats.hook("fake", name, json.dumps(payload), env)
 
 
 def capture(handle, lines):

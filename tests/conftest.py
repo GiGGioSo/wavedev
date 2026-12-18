@@ -171,3 +171,17 @@ def wave(tmp_path, monkeypatch, _wave_template):
 @pytest.fixture
 def fake_frontend():
     return lambda: json.loads(Path(os.environ["FAKE_FRONTEND"]).read_text())
+
+
+@pytest.fixture
+def ready_chat(wave):
+    """Deliver the fake harness's SessionStart after the open/respawn call returns."""
+    from wavedev.core import chats, store
+
+    def ready(cid):
+        launch = store.read_json(wave / ".wavedev/local/handles.json")[cid]["launch"]
+        env = {"WAVEDEV_WAVE": str(wave), "WAVEDEV_CHAT": cid, "WAVEDEV_LAUNCH": launch}
+        chats.hook("fake", "chat.started", json.dumps({"session": chats.read(wave, cid)["session"]}), env)
+        return env
+
+    return ready

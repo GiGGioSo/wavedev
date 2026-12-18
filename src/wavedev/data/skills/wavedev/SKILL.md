@@ -58,6 +58,14 @@ If the planner isn't running interactively, tell the user to run `wavedev open p
 | `wavedev changes` | Inspect recorded guide and index changes. |
 | `wavedev triggers` | List active triggers. |
 | `wavedev prune [CHAT ...]` | Close named chats, or only workers of done guides and finished reviewers if none are named. |
+| `wavedev peek TARGET` | Inspect a live screen, including rendered surfaces in Tern. |
+| `wavedev send TARGET TEXT ...` | Send a message; not a response to a pending plan or permission prompt. |
+| `wavedev send TARGET --findings REVIEW` | Send saved review findings without additional text. |
+| `wavedev send TARGET [TEXT ...] --guide-update` | Send a guide update with an optional note in one message. |
+
+Choose worktree isolation before `wavedev start`: the worker plans there from its first launch.
+Approve in the harness, or use `wavedev impl GUIDE` after approval to leave the plan UI.
+When a `.sent` event says `confirmed: false`, do not assume the harness accepted the prompt.
 
 Shell triggers (`wavedev when <guides> <event> --sh "<cmd>"`) run unattended
 outside the harness sandbox. Only a human at the CLI may register them.

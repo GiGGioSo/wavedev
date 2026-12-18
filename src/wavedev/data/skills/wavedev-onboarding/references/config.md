@@ -80,6 +80,7 @@ model = "haiku"
 ## Pitfalls to Avoid
 - **`@path` does NOT expand `~`:** `prompts.py` resolves `@path` via `wave / path`. In `~/.config/wavedev/config.toml`, always use **absolute paths** (`@/absolute/path/to/rules.md`), never `@~/...`. Relative `@rules.md` only works for wave-local files.
 - **Keep configs minimal:** Only write keys that differ from `defaults.toml` (plus `schema_version = 1`).
+- **Worktree isolation:** Choose isolation and wave profile before starting a guide. The worker plans in its implementation worktree; isolation is fixed at start, and `set` refuses wave profile changes while the worktree exists.
 - **Native `config` deep-merge (`chats.<name>.config`):**
   - **Claude:** merged into launch `settings.json`; user `config.hooks` lists are preserved alongside wavedev's hooks.
   - **Codex:** flattened into `-c key=value` overrides.

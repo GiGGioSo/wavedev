@@ -1,3 +1,4 @@
+import fcntl
 import gzip
 import importlib
 import importlib.util
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,6 +27,10 @@ from .wave import status_text
 # -P: never import a same-named module from the chat cwd (the project checkout).
 WAVEDEV_ARGV = [sys.executable, "-P", "-m", "wavedev"]
 LAYOUTS = ("tabs", "side", "stack", "tiled")
+_READY_TIMEOUT = 30
+_SUBMIT_WAITS = (3, 4, 6)
+_FORM_DISMISS_TIMEOUT = 2
+_POLL = 0.05
 
 
 @dataclass
@@ -184,7 +190,7 @@ def _script(chat, launch):
               shlex.join(chat.hook_argv + ["exit"]) + " </dev/null"]
     script = run / f"{chat.id}.sh"
     store.replace_file(script, ("\n".join(lines) + "\n").encode())
-    events.set_handle(chat.wave, chat.id, launch=env["WAVEDEV_LAUNCH"])
+    events.set_handle(chat.wave, chat.id, launch=env["WAVEDEV_LAUNCH"], starting=True, submitted=None)
     return ["sh", str(script)]
 
 
@@ -209,7 +215,7 @@ def _open_pane(frontend, chat, cfg, argv):
 
 
 def _launch(chat, cfg, harness, mode, prompt, respawn=None):
-    previous = _local(chat.wave, chat.id).get("launch")
+    previous = _local(chat.wave, chat.id)
     argv = _script(chat, harness.launch(chat, mode, prompt))
     frontend = _frontend(chat.wave, cfg, respawn)
     try:
@@ -221,7 +227,7 @@ def _launch(chat, cfg, harness, mode, prompt, respawn=None):
             pane = _open_pane(frontend, chat, cfg, argv)
     except BaseException:
         # The old process still carries the previous token; keep its exit hook valid.
-        events.set_handle(chat.wave, chat.id, launch=previous)
+        events.set_handle(chat.wave, chat.id, **{k: previous.get(k) for k in ("launch", "starting", "submitted")})
         raise
     events.set_handle(chat.wave, chat.id, handle=pane, frontend=name, manual=name if pane is None else None)
     return pane
@@ -261,7 +267,7 @@ def _render_role_prompt(wave, cfg, guide, cid, role, cwd, settings, prompt_vars=
     return prompts.render(wave, role, cfg, config.role_prompt(cfg, role, settings), variables)
 
 
-def _new_chat(wave, cfg, guide, cid, role, cwd, pane=None, adopted=None, prompt_vars=None):
+def _new_chat(wave, cfg, guide, cid, role, cwd, pane=None, adopted=None, prompt_vars=None, *, approved=False):
     gid = guide.id if guide else None
     profile, settings = config.resolve_role_chat(cfg, role)
     if adopted and settings["harness"] != adopted[0]:
@@ -278,6 +284,10 @@ def _new_chat(wave, cfg, guide, cid, role, cwd, pane=None, adopted=None, prompt_
                   ended=None, transcript=None)
     chat = _context(wave, record, cfg, role if guide else None)
     prompt = _render_role_prompt(wave, cfg, guide, cid, role, chat.cwd, settings, prompt_vars)
+    if approved:
+        plan = store.wavedev_dir(wave) / "plans" / f"{gid}.md"
+        if plan.is_file():
+            prompt += f"\n\nRead the approved plan at {plan} before implementing."
     if adopted:
         record["status"] = "idle"
         if source := harness.transcript(chat, None):
@@ -311,10 +321,10 @@ def _start(wave, role, gid, by=None, adopted=None, *, if_missing=False):
             if role not in ("plan", "impl"):
                 raise WavedevError(f"invalid worker role: {role}")
             cid = _worker_id(wave, gid)
-            if role == "impl":
-                if state["isolation"] is None:
-                    entry = events._impl_entry(wave, gid, cfg)
-                cwd = git.workdir(wave, entry or state, cfg)
+            if start_guide or state["isolation"] is None:
+                prepare = events._impl_entry if role == "impl" else events._worktree_entry
+                entry = prepare(wave, gid, cfg)
+            cwd = git.workdir(wave, entry or state, cfg)
         else:
             if role not in ("planner", "manager"):
                 raise WavedevError(f"role {role} requires a guide")
@@ -328,8 +338,10 @@ def _start(wave, role, gid, by=None, adopted=None, *, if_missing=False):
             info[role] = cid
             store.write_json(wave_path, info)
         if start_guide:
-            events._record(wave, "guide.started", gid, cid, {"phase": role, "chat": cid, "by": by},
-                           impl_entry=entry)
+            data = {"phase": role, "chat": cid, "by": by}
+            if role == "plan" and entry["worktree"]:
+                data["worktree_start"] = git.head(cwd)
+            events._record(wave, "guide.started", gid, cid, data, impl_entry=entry)
     return record
 
 
@@ -545,9 +557,9 @@ def _respawn_impl(wave, record, cfg, *, force=False):
             if "respawn" not in frontend.CAPS:
                 raise WavedevError(f"close chat {cid}, then rerun wavedev impl {gid}")
             respawn = local
-    if settings["harness"] != record["harness"]:
+    if settings["harness"] != record["harness"] or record["cwd"] != str(cwd):
         new_id = _worker_id(wave, gid)
-        _new_chat(wave, cfg, guides.lookup(wave, gid), new_id, "impl", cwd, respawn)
+        _new_chat(wave, cfg, guides.lookup(wave, gid), new_id, "impl", cwd, respawn, approved=True)
         state["chats"].append(new_id)
         guides.save_state(wave, state)
         events._record(wave, "chat.ended", gid, cid, {})
@@ -578,10 +590,10 @@ def impl(wave, gid, by) -> None:
             return _respawn_impl(wave, record, cfg, force=True)
         if chat.phase != "plan":
             raise WavedevError(f"guide {gid} is not in plan")
-        entry = events._impl_entry(wave, guide.id, cfg)
+        entry, approval = events._approval(wave, guide.id, cfg)
         question = record["question"] or {}
         plan = {"plan": question["text"]} if question.get("kind") == "plan" and question.get("text") else {}
-        events._record(wave, "plan.approved", guide.id, chat.id, {"by": by} | plan, impl_entry=entry)
+        events._record(wave, "plan.approved", guide.id, chat.id, {"by": by} | plan | approval, impl_entry=entry)
         events.set_handle(wave, chat.id, respawn=True)
         _respawn_impl(wave, read(wave, chat.id), cfg, force=True)
 
@@ -699,44 +711,132 @@ def export_transcript(wave, record):
         record["transcript"] = str(target.relative_to(wave))
 
 
-def _deliver(chat, cfg, record, text):
-    wave = chat.wave
-    local = _local(wave, chat.id)
-    if local.get("respawn"):
-        raise WavedevError(f"chat {chat.id} is awaiting handoff; retry wavedev impl {chat.guide}")
-    pane = local.get("handle")
-    frontend = _frontend(wave, cfg, local)
-    alive = pane and frontend.alive(pane)
-    question = record.get("question") or {}
-    # Refuse even when the pane looks dead: resuming with this text would answer the prompt.
-    if record["status"] == "waiting" and question.get("kind") != "form":
-        kind = question.get("kind")
-        raise WavedevError(f"chat {chat.id} is waiting on a {kind}: " + (
-            f"approve it with wavedev impl {chat.guide}" if kind == "plan" and chat.guide
-            else "answer it in its terminal"))
-    waiting = alive and record["status"] == "waiting"
-    if "type" not in frontend.CAPS:
-        raise WavedevError("type it in its terminal" if alive else "open it first")
-    if alive:
-        if waiting:
-            harness = load_adapter("harness", record["harness"], cfg, wave)
-            frontend.keys(pane, *harness.dismiss_keys())
-        frontend.type_text(pane, text)
-    else:
-        _resume(chat, cfg, record, text)
+@contextmanager
+def _delivery_lock(wave, cid):
+    # Never acquire this lock while holding the wave lock: prompt hooks need the latter.
+    path = store.wavedev_dir(wave) / "local" / f"{cid}.send.lock"
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "rb") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        yield
+
+
+def _pause(deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return False
+    time.sleep(min(_POLL, remaining))
+    return True
+
+
+def _check_prompt(record, *, form=True):
+    if record["status"] != "waiting":
+        return
+    kind = (record["question"] or {}).get("kind")
+    if kind == "form" and form:
+        return
+    guide = record["guide"]
+    raise WavedevError(f"chat {record['id']} is waiting on a {kind}: " + (
+        f"approve it with wavedev impl {guide}" if kind == "plan" and guide
+        else "answer it in its terminal"))
+
+
+def _live_delivery(wave, cid, frontend, local, record, harness, text):
+    pane, launch = local["handle"], local.get("launch")
+
+    def observe():
+        current = _local(wave, cid)
+        if current.get("launch") != launch or current.get("handle") != pane or current.get("respawn"):
+            raise WavedevError(f"chat {cid} changed launches during delivery")
+        return read(wave, cid), current.get("submitted") or (0, "")
+
+    status = record["status"]
+    if status == "waiting":
+        frontend.keys(pane, *harness.dismiss_keys())
+        deadline = time.monotonic() + _FORM_DISMISS_TIMEOUT
+        while True:
+            with store.lock(wave):
+                current, _ = observe()
+                _check_prompt(current)
+            if current["status"] != "waiting" or not _pause(deadline):
+                break
+
+    with store.lock(wave):
+        current, previous = observe()
+        _check_prompt(current, form=status == "waiting" and current["question"] == record["question"])
+    confirm = status == "waiting" or current["status"] != "working" or "busy_prompt" in harness.CAPS
+    frontend.type_text(pane, text, submit=False)
+    frontend.keys(pane, "Enter")
+    if not confirm:
+        return False
+
+    expected = events._prompt_digest(text)
+    for i, wait in enumerate(_SUBMIT_WAITS):
+        deadline = time.monotonic() + wait
+        while True:
+            with store.lock(wave):
+                current, submitted = observe()
+                if submitted[0] > previous[0] and submitted[1] == expected:
+                    return True
+                # The dismissed form can remain in state until the next real submit.
+                same_form = status == "waiting" and current["question"] == record["question"]
+                if (current["status"] == "waiting" and not same_form) or submitted[0] > previous[0]:
+                    raise WavedevError(f"chat {cid} changed prompts before confirming delivery; inspect with wavedev peek {cid}")
+            if not _pause(deadline):
+                break
+        if current["status"] == "waiting":
+            break
+        if i + 1 < len(_SUBMIT_WAITS):
+            frontend.keys(pane, "Enter")
+    raise WavedevError(f"chat {cid} did not confirm delivery; text may still be in the input box (wavedev peek {cid})")
+
+
+def _send(wave, target, compose):
+    cid = resolve_target(wave, target)
+    with _delivery_lock(wave, cid):
+        deadline = time.monotonic() + _READY_TIMEOUT
+        while True:
+            with store.lock(wave):
+                chat, cfg, record = _current(wave, target, active=True)
+                if chat.id != cid:
+                    raise WavedevError(f"chat for {target} changed; retry send")
+                local = _local(wave, cid)
+                if local.get("respawn"):
+                    raise WavedevError(f"chat {cid} is awaiting handoff; retry wavedev impl {chat.guide}")
+                _check_prompt(record)
+                pane = local.get("handle")
+                frontend = _frontend(wave, cfg, local)
+                alive = pane and frontend.alive(pane)
+                if "type" not in frontend.CAPS:
+                    raise WavedevError("type it in its terminal" if alive else "open it first")
+                if not alive or not local.get("starting"):
+                    text, name, data = compose(chat, cfg)
+                    if not text.strip():
+                        raise WavedevError("send requires non-empty text")
+                    if not alive:
+                        _resume(chat, cfg, record, text)
+                        events._record(wave, name, chat.guide, cid, data | {"confirmed": False})
+                        return cid
+                    harness = load_adapter("harness", record["harness"], cfg, wave)
+                    break
+            if not _pause(deadline):
+                raise WavedevError(f"chat {cid} has not started yet; retry once it is ready")
+        confirmed = _live_delivery(wave, cid, frontend, local, record, harness, text)
+        with store.lock(wave):
+            events._record(wave, name, chat.guide, cid, data | {"confirmed": confirmed})
+    return cid
 
 
 def _send_findings(wave, target, rid, sections, by):
-    """Deliver under the review's lock, so the event records a successful send only."""
-    chat, cfg, record = _current(wave, target, active=True)
-    if chat.guide not in sections or not sections[chat.guide]:
-        raise WavedevError(f"no findings for {target} in {rid}")
-    text = prompts.render(wave, "findings", cfg, {}, {
-        "review": rid, "guide": chat.guide, "findings": sections[chat.guide],
-    })
-    _deliver(chat, cfg, record, text)
-    events._record(wave, "findings.sent", chat.guide, chat.id, {"review": rid, "by": by})
-    return chat.id
+    def compose(chat, cfg):
+        if not sections.get(chat.guide):
+            raise WavedevError(f"no findings for {target} in {rid}")
+        text = prompts.render(wave, "findings", cfg, {}, {
+            "review": rid, "guide": chat.guide, "findings": sections[chat.guide],
+        })
+        return text, "findings.sent", {"review": rid, "by": by}
+
+    return _send(wave, target, compose)
 
 
 def _guide_update(chat, cfg):
@@ -762,19 +862,18 @@ def _guide_update(chat, cfg):
 
 
 def send(wave, target, text: str | None, by: str | None, *, guide_update=False) -> str:
-    if (text is not None) == guide_update:
-        raise WavedevError("send requires exactly one of text or guide_update=true")
-    with store.lock(wave):
-        chat, cfg, record = _current(wave, target, active=True)
+    if text is None and not guide_update:
+        raise WavedevError("send requires text, guide_update=true, or both")
+
+    def compose(chat, cfg):
         data = {"by": by}
+        note = prompts.render(wave, "answer", cfg, {}, {"text": text}) if text and by == "planner" else text
         if guide_update:
-            text, data["version"] = _guide_update(chat, cfg)
-        elif by == "planner":
-            text = prompts.render(wave, "answer", cfg, {}, {"text": text})
-        _deliver(chat, cfg, record, text)
-        name = "guide_update.sent" if guide_update else "message.sent"
-        events._record(wave, name, chat.guide, chat.id, data)
-    return chat.id
+            update, data["version"] = _guide_update(chat, cfg)
+            return f"{update.rstrip()}\n\n{note}" if note else update, "guide_update.sent", data
+        return note, "message.sent", data
+
+    return _send(wave, target, compose)
 
 
 def peek(wave, target, lines=40) -> str:
@@ -784,7 +883,10 @@ def peek(wave, target, lines=40) -> str:
     frontend = _frontend(wave, cfg, local)
     if not pane or not frontend.alive(pane):
         raise WavedevError(f"chat {chat.id} is closed")
-    return frontend.capture(pane, lines)
+    screen = frontend.capture(pane, lines)
+    if not screen.strip():
+        raise WavedevError(f"screen capture of chat {chat.id} is empty")
+    return screen
 
 
 def question(wave, target) -> dict:
@@ -870,12 +972,13 @@ def hook(harness: str, native: str, stdin_text: str, env: Mapping) -> None:
             if harness != record["harness"]:
                 events.local_error(wave, f"ignoring {harness}/{native} for {cid}: expected {record['harness']}")
                 return
+            launch = env.get("WAVEDEV_LAUNCH")
+            if launch != _local(wave, cid).get("launch") or record["status"] == "exited" and native != "respawn":
+                return
             if native == "respawn":
                 _respawn_impl(wave, record, guides.settings(wave, _guide(wave, record["guide"])))
                 return
             if native == "exit":
-                if record["status"] == "exited" or env.get("WAVEDEV_LAUNCH") != _local(wave, cid).get("launch"):
-                    return
                 translated = [{"name": "chat.ended", "data": {}}]
             else:
                 chat, cfg, _ = _current(wave, cid)
@@ -883,19 +986,21 @@ def hook(harness: str, native: str, stdin_text: str, env: Mapping) -> None:
             for event in translated:
                 entry = None
                 if event["name"] == "plan.approved" and chat.phase == "plan":
-                    entry = events._impl_entry(wave, chat.guide, cfg)
+                    entry, approval = events._approval(wave, chat.guide, cfg)
+                    event["data"].update(approval)
                     impl_profile, impl_settings = config.resolve_role_chat(cfg, "impl")
                     respawn = (chat.cwd != git.workdir(wave, entry, cfg) or chat.profile != impl_profile
                                or record["model"] != impl_settings["model"]
                                or record["harness"] != impl_settings["harness"]
                                or bool(prompts.handoff_includes(wave, cfg, chat.settings, impl_settings)))
                     chat.phase = "impl"
-                events._record(wave, event["name"], record["guide"], cid, event["data"], impl_entry=entry)
+                events._record(wave, event["name"], record["guide"], cid, event["data"], impl_entry=entry, hook=True)
                 if respawn and entry:
                     events.set_handle(wave, cid, respawn=True)
         if respawn:
             subprocess.Popen(WAVEDEV_ARGV + ["hook", harness, "respawn"],
-                             env=os.environ | {"WAVEDEV_WAVE": str(wave), "WAVEDEV_CHAT": cid},
+                             env=os.environ | {"WAVEDEV_WAVE": str(wave), "WAVEDEV_CHAT": cid,
+                                               "WAVEDEV_LAUNCH": launch or ""},
                              start_new_session=True, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception as exc:

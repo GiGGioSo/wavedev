@@ -71,8 +71,9 @@ events = ["guide.done", "review.done", "trigger.fired", "trigger.failed"]
 ```
 
 `plan = false` skips planning. `code_changes = false` permits operational work without a diff.
-See `wavedev docs git` for commit and patch requirements. Disable `share_transcripts` to ignore
-transcripts in wave Git, or disable `transcripts` to turn off export.
+Choose `isolation` before starting a guide; it also applies during planning. See `wavedev docs git`
+for worktree, commit and patch rules. Disable `share_transcripts` to ignore transcripts in wave
+Git, or disable `transcripts` to turn off export.
 
 ## Environment variables
 

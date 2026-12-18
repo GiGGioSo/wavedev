@@ -18,8 +18,8 @@ export default function (pi: ExtensionAPI) {
         }
         return stdout;
     }
-    async function runTool(name: string, input: unknown) {
-        const child = spawn(command, [...prefix, "tool", name, "--json"]);
+    async function runAsync(args: string[], input: unknown) {
+        const child = spawn(command, [...prefix, ...args]);
         let stdout = "", stderr = "";
         const {promise, resolve, reject} = Promise.withResolvers<number | null>();
         child.once("error", reject);
@@ -28,7 +28,7 @@ export default function (pi: ExtensionAPI) {
         child.stderr.setEncoding("utf8").on("data", chunk => stderr += chunk);
         child.stdin.once("error", reject);
         child.stdin.end(JSON.stringify(input));
-        return JSON.parse(output(await promise, stdout, stderr));
+        return output(await promise, stdout, stderr);
     }
     const schemas = JSON.parse(run(["tool", "--list"]));
     const names = new Set<string>();
@@ -40,7 +40,7 @@ export default function (pi: ExtensionAPI) {
             name, label: name, description, parameters: pi.typebox.Type.Unsafe(inputSchema), loadMode: "essential",
             async execute(_id, args) {
                 if (!main) throw new Error("Wave tools belong to the parent chat");
-                const result = await runTool(tool, args);
+                const result = JSON.parse(await runAsync(["tool", tool, "--json"], args));
                 if (!result.ok) throw new Error(result.error);
                 return {content: [{type: "text", text: result.text}], details: {}};
             },
@@ -64,7 +64,13 @@ export default function (pi: ExtensionAPI) {
         session = ctx.sessionManager.getSessionId();
         hook(e.type, {previous_session, session, transcript_path: ctx.sessionManager.getSessionFile()});
     });
-    pi.on("agent_start", e => hook(e.type));
+    pi.on("input", (e, ctx) => {
+        if (!main || e.source !== "interactive") return;
+        // Acknowledge the submit without delaying omp or changing its input.
+        void runAsync(["hook", "omp", e.type], {text: e.text}).catch(() => {
+            ctx.ui.notify("Could not record wavedev prompt submission", "warning");
+        });
+    });
     // turn_end also fires between tool calls, when the agent isn't idle yet.
     pi.on("agent_end", e => {
         if (e.willContinue || plans.size) return;

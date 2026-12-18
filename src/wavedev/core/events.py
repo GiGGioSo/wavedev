@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
+from hashlib import sha256
 from pathlib import Path
 
 from . import WavedevError, config, store
@@ -23,18 +24,46 @@ def set_handle(wave, chat, **updates):
     store.write_json(path, handles)
 
 
+def _worktree_entry(wave, gid, cfg):
+    from . import git, guides
+
+    isolation = guides.load_state(wave, gid)["isolation"] or cfg["isolation"]
+    tree, branch = git.ensure_worktree(wave, gid, isolation, cfg)
+    return dict(isolation=isolation, worktree=tree, branch=branch)
+
+
 def _impl_entry(wave, gid, cfg):
     from . import git
 
     if cfg["roles"]["impl"] not in cfg["chats"]:
         raise WavedevError(f"unknown chat profile: {cfg['roles']['impl']}")
-    tree, branch = git.ensure_worktree(wave, gid, cfg["isolation"], cfg)
-    entry = dict(isolation=cfg["isolation"], worktree=tree, branch=branch)
+    entry = _worktree_entry(wave, gid, cfg)
     entry["base"] = git.head(git.workdir(wave, entry, cfg))
     return entry
 
 
-def _apply(wave, name, gid, chat, data, ts, impl_entry=None):
+def _approval(wave, gid, cfg):
+    from . import git
+
+    entry = _impl_entry(wave, gid, cfg)
+    data = {}
+    if entry["worktree"]:
+        log = store.wavedev_dir(wave) / "events.jsonl"
+        initial = next((e["data"].get("worktree_start") for e in reversed(store.read_jsonl(log))
+                        if e["guide"] == gid and e["name"] == "guide.started"), None)
+        if initial:
+            cwd = git.workdir(wave, entry, cfg)
+            entry["base"], note = git.refresh_worktree(wave, gid, entry, cwd, initial)
+            if note:
+                data["worktree_refresh"] = note
+    return entry, data
+
+
+def _prompt_digest(text):
+    return sha256(text.replace("\r\n", "\n").replace("\r", "\n").strip().encode()).hexdigest()
+
+
+def _apply(wave, name, gid, chat, data, ts, seq, impl_entry=None, *, hook=False):
     from . import guides, history
 
     directory = store.wavedev_dir(wave)
@@ -42,9 +71,14 @@ def _apply(wave, name, gid, chat, data, ts, impl_entry=None):
     record = store.read_json(path) if path else None
     if record:
         if name == "chat.started":
-            record["session"] = record["session"] or data.get("session")
-            if data.get("transcript_path") and record["session"] == data.get("session"):
-                set_handle(wave, chat, transcript_path=data["transcript_path"])
+            session = data.get("session")
+            if hook:
+                record["session"] = session or record["session"]
+                set_handle(wave, chat, starting=False, transcript_path=data.get("transcript_path"))
+            elif session:
+                record["session"] = record["session"] or session
+                if record["session"] == session and data.get("transcript_path"):
+                    set_handle(wave, chat, transcript_path=data["transcript_path"])
         elif name == "chat.session_switched" and data["previous_session"] == record["session"]:
             record["session"] = data["session"]
             set_handle(wave, chat, transcript_path=data.get("transcript_path"))
@@ -56,9 +90,11 @@ def _apply(wave, name, gid, chat, data, ts, impl_entry=None):
                 chats.export_transcript(wave, record)
             except Exception as exc:
                 local_error(wave, f"transcript {chat}: {exc}")
-            set_handle(wave, chat, handle=None)
+            set_handle(wave, chat, handle=None, starting=False)
         elif name in ("chat.prompt", "chat.idle"):
             record.update(status="idle" if name == "chat.idle" else "working", question=None)
+            if hook and name == "chat.prompt" and isinstance(data.get("prompt"), str):
+                set_handle(wave, chat, submitted=[seq, _prompt_digest(data["prompt"])])
         elif name == "chat.waiting":
             # Claude follows ExitPlanMode with a permission Notification for the same pending plan.
             if not (data["kind"] == "permission" and record["status"] == "waiting"
@@ -114,25 +150,30 @@ def _apply(wave, name, gid, chat, data, ts, impl_entry=None):
         state["phase"] = "impl"
     else:
         return
-    if name in ("guide.started", "plan.approved") and state["phase"] == "impl":
-        state.update(impl_entry or _impl_entry(wave, gid, guides.settings(wave, guides.lookup(wave, gid))))
+    if name in ("guide.started", "plan.approved"):
+        if impl_entry is None:
+            cfg = guides.settings(wave, guides.lookup(wave, gid))
+            entry = _impl_entry if state["phase"] == "impl" else _worktree_entry
+            impl_entry = entry(wave, gid, cfg)
+        state.update(impl_entry)
     guides.save_state(wave, state)
 
 
-def _record(wave, name, guide, chat, data, *, impl_entry=None):
+def _record(wave, name, guide, chat, data, *, impl_entry=None, hook=False):
     """Append and apply together; caller holds the wave lock."""
     from . import triggers
 
     path = store.wavedev_dir(wave) / "events.jsonl"
     previous = store.last_jsonl(path)
     data = {} if data is None else data
-    # The harness transcript path is machine-local: keep it out of the shareable log.
-    shared = {k: v for k, v in data.items() if k != "transcript_path"}
+    # Harness paths and submit text are not part of the shareable log.
+    private = ("transcript_path", "prompt") if name == "chat.prompt" else ("transcript_path",)
+    shared = {k: v for k, v in data.items() if k not in private}
     event = {"seq": previous["seq"] + 1 if previous is not None else 1,
              "ts": datetime.now(UTC).isoformat(), "name": name,
              "guide": guide, "chat": chat, "data": shared}
     store.append_jsonl(path, event)
-    _apply(wave, name, guide, chat, data, event["ts"], impl_entry)
+    _apply(wave, name, guide, chat, data, event["ts"], event["seq"], impl_entry, hook=hook)
     matching = triggers.collect(wave, event)
     store.after_unlock(lambda: _dispatch(wave, event, matching))
     return event

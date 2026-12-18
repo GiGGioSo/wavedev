@@ -128,7 +128,9 @@ def test_stale_hook_update_leaves_concurrent_user_edits_intact(tmp_path):
 @pytest.mark.parametrize(("native", "payload", "name", "data"), [
     ("SessionStart", {"session_id": "s", "source": "startup", "transcript_path": "/rollout.jsonl"},
      "chat.started", {"session": "s", "transcript_path": "/rollout.jsonl"}),
-    ("UserPromptSubmit", {"prompt": "Implement the plan.", "permission_mode": "default"}, "chat.prompt", {}),
+    ("UserPromptSubmit", {"prompt": "Implement the plan.", "permission_mode": "default"},
+     "chat.prompt", {"prompt": "Implement the plan."}),
+    ("UserPromptSubmit", {}, "chat.prompt", {}),
     ("Stop", {"last_assistant_message": "done", "permission_mode": "bypassPermissions"},
      "chat.idle", {"last_message": "done"}),
     ("Interrupt", {"turn_id": "t", "permission_mode": "default"}, "chat.idle", {}),
@@ -143,7 +145,7 @@ def test_stale_hook_update_leaves_concurrent_user_edits_intact(tmp_path):
     ("PreToolUse", {"tool_name": "request_user_input", "tool_input": {"questions": [
         {"id": "style", "question": "Which?", "options": [{"label": "A"}, {"label": "B"}]}]}},
      "chat.waiting", {"kind": "form", "question": {"items": [{"q": "Which?", "options": ["A", "B"]}]}}),
-    ("PostToolUse", {"tool_name": "request_user_input"}, "chat.prompt", {}),
+    ("PostToolUse", {"tool_name": "request_user_input", "prompt": "Which?"}, "chat.prompt", {}),
     ("Unknown", {}, None, {}),
 ])
 def test_translate(chat, native, payload, name, data):

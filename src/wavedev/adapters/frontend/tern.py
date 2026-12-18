@@ -104,7 +104,7 @@ def keys(handle: str, *keys: str) -> None:
 
 def capture(handle: str, lines: int) -> str:
     pane, _, _, _, env = _owned(handle)
-    text = _run("capture", pane, "--scrollback", env=env)["text"]
+    text = _run("capture", pane, "--scrollback", "--surfaces", env=env)["text"]
     return "\n".join(text.rstrip("\n").splitlines()[-lines:]) if lines > 0 else ""
 
 

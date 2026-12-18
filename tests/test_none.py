@@ -76,18 +76,19 @@ def test_terminal_close_signals_only_valid_pid():
         assert child.wait(timeout=3) < 0 and not none.alive(pane)
 
 
-def test_manual_worker_must_close_before_worktree_handoff(wave, monkeypatch):
+def test_manual_worker_must_close_before_explicit_handoff(wave, monkeypatch):
     monkeypatch.setenv("WAVEDEV_FRONTEND", "none")
     (wave / "01_task.md").write_text("---\nisolation: guide\n---\n")
     cid, = chats.start_guides(wave, ["1"], by=None)
     chats.open_argv(wave, cid)
     record = chats.read(wave, cid)
+    cwd = wave.parent / "repo/.wavedev-worktrees/wave/01"
+    assert record["cwd"] == str(cwd)
     events.emit(wave, "chat.started", "01", cid, {"session": record["session"]})
     with pytest.raises(WavedevError, match="impl 01"):
         chats.impl(wave, "1", by=None)
     assert chats.read(wave, cid)["cwd"] == record["cwd"]
     events.emit(wave, "chat.ended", "01", cid)
     chats.impl(wave, "1", by=None)
-    cwd = Path(record["cwd"]) / ".wavedev-worktrees/wave/01"
     assert chats.read(wave, cid)["cwd"] == str(cwd)
     assert str(cwd) in Path(chats.open_argv(wave, cid)[1]).read_text()

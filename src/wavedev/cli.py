@@ -395,11 +395,12 @@ def main(argv=None) -> int:
     ask = command("ask", "ask a question in a read-only fork of a chat")
     ask.add_argument("target")
     ask.add_argument("question", nargs="+")
-    send = command("send", "send a message to a chat")
-    send.add_argument("--findings", metavar="REVIEW", default=argparse.SUPPRESS)
+    send = command("send", "send text, review findings, or a guide update with an optional note")
+    mode = send.add_mutually_exclusive_group()
+    mode.add_argument("--findings", metavar="REVIEW", default=argparse.SUPPRESS)
+    mode.add_argument("--guide-update", action="store_true")
     send.add_argument("target")
     send.add_argument("text", nargs="*", default=argparse.SUPPRESS)
-    send.add_argument("--guide-update", action="store_true")
     change = command("record_change", "record a guide or index change")
     change.add_argument("kind", choices=history.KINDS)
     change.add_argument("guides", nargs="+")
@@ -430,7 +431,12 @@ def main(argv=None) -> int:
     hook.add_argument("native")
     command("mcp", "serve chat tools over stdio").add_argument("--chat", required=True)
     command("migrate", "upgrade this wave's state files to the current schema")
-    args = parser.parse_args(argv)
+    args, extra = parser.parse_known_args(argv)
+    if extra:
+        # argparse stops a '*' positional at an option (send NN --guide-update NOTE).
+        if args.command != "send" or any(word.startswith("-") for word in extra):
+            parser.error(f"unrecognized arguments: {' '.join(extra)}")
+        args.text = getattr(args, "text", []) + extra
     cwd = Path.cwd()
     try:
         if args.command == "hook":

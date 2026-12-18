@@ -114,7 +114,7 @@ commit:
   "id": "03",
   "phase": "impl",                         // todo | plan | impl | done   (dropped comes from front matter)
   "chats": ["03-a"],                       // in order; the last one is the latest worker
-  "isolation": "none",                     // fixed when implementation starts
+  "isolation": "none",                     // fixed when the guide starts
   "worktree": null, "branch": null,        // worktree relative to worktrees_dir
   "base": "a1b2c3d",                       // taken when implementation starts
   "head": "e4f5678",                       // recorded at done
@@ -128,7 +128,7 @@ commit:
 }
 ```
 
-`seen.*` stores the version store's commit SHA. Displays show `vN`, the count of history commits that touched this guide's file. A guide is **behind** when its current version is not the version in `seen.last_sent` (the worker's last-known version). `commits[].shared_with` is updated symmetrically across all guides sharing a SHA on `wavedev commits --add/--remove`.
+`seen.*` stores the version store's commit SHA. Displays show `vN`, the count of history commits that touched this guide's file. A guide is **behind** when its current version differs from `seen.last_sent` (the version last sent, which can be unconfirmed). `commits[].shared_with` is updated symmetrically across all guides sharing a SHA on `wavedev commits --add/--remove`.
 
 ### 4.3 Chat record: `.wavedev/chats/<id>.json`
 
@@ -139,8 +139,8 @@ commit:
  "started": "…", "ended": null, "transcript": null}
 ```
 
-- Resuming a session keeps the same chat. An omp session switch also updates the existing chat.
-- Switching harnesses between plan and implementation adds a chat to `guide.chats`. An `ask` fork creates no chat record.
+- Resuming a session keeps the same wavedev chat. Only the current launch can update its session and machine-local transcript source, whether through `chat.started` or a session switch within that launch.
+- Switching harnesses between plan and implementation, or moving a legacy plan chat out of the main checkout, adds a chat to `guide.chats`. An `ask` fork creates no chat record.
 - `status` is `working`, `waiting`, `idle`, or `exited`.
 - `transcript` is the exported relative path (`.wavedev/transcripts/<id>.jsonl.gz`); the harness's machine-local source `transcript_path` lives in `local/handles.json`.
 
@@ -235,6 +235,8 @@ Layers, from lowest to highest priority:
 
 `wavedev config [guide]` shows the merged settings, available profiles and effective chat, harness, model and prompt options for each role. For `plan`, `impl`, `review` or `ask`, use `wavedev set <guide> roles.<role> <chat>` to select a chat profile. `roles.<role>.model` and `roles.<role>.harness` override individual fields (stored under `role_overrides.<role>`) without changing the profile. For example, `wavedev set 03 roles.impl.model :medium` changes only effort. An empty string clears a role override.
 
+Choose isolation before `start`, including for a guide that plans first. With a worktree in place, `set` refuses changes to the guide's wave profile; role-specific chat profile, model and harness overrides still apply at launch.
+
 Set `include` and `prompt` under `[role_overrides.<role>]` in any config layer, or under `[profiles.<name>.role_overrides.<role>]` to scope them to a wave profile. Guide front matter can also supply a `role_overrides` mapping; `set` and `start --set` do not edit prompt options. An `include` list replaces the lower layer's list for the same key, just like a chat profile's `include`.
 
 The [shipped defaults](../src/wavedev/data/defaults.toml) are:
@@ -326,18 +328,25 @@ stateDiagram-v2
 ```
 
 - Phases change only through observed events or explicit commands.
-- When a guide enters `impl`:
-  - `isolation` becomes fixed
-  - `base` is recorded
-  - its worktree is created (wave/guide isolation)
-  - `seen.impl_start` is recorded
-  - On plan approval, wavedev changes the worker's role to `impl`. It relaunches the worker if the working directory, chat profile, model or harness changes. Resuming the same chat appends impl role and impl chat includes missing from the plan prompt to the approval message, in that order and without duplicates. Those includes alone trigger a resume even if the launch settings are unchanged. An explicit `wavedev impl` forces the handoff.
-  - `role_overrides.impl.prompt` and the impl chat profile's `prompt` replace the template only for a new impl chat: when planning is skipped or approval switches harness. A resumed worker keeps its plan prompt, which already covers implementation; the approval message carries includes only.
+- `start` fixes isolation and creates or reuses the worktree for `wave` or `guide` isolation. A worker launched in `plan` works read-only in that same directory.
+- On entry to `impl`, wavedev records `base` (§12) and `seen.impl_start`. Native plan approval changes the role to `impl` without relaunching if the chat profile, model, harness and handoff includes do not require a different launch. An explicit `wavedev impl` forces the handoff so the harness leaves its plan UI.
+- With the same harness and working directory, a relaunch resumes the existing chat. The approval message appends impl role and impl chat includes missing from the plan prompt, in that order and without duplicates. Those includes alone can trigger a resume.
+- A harness switch starts a new impl chat. So does approving a legacy plan chat that started in the main checkout but needs a worktree: a native resume can return to the original directory. The new chat links to `.wavedev/plans/NN.md` if an approved plan was captured. The impl role and chat profile's `prompt` overrides apply only to a new impl chat, not a resumed plan chat.
 - Sending findings, a guide update or a message to a `done` guide returns it to `impl`. A frontend with typing support resumes a closed chat to deliver the message.
 - Dropped status comes from front matter, not the stored phase:
   - `start`, `impl`, `set` and `send` refuse a dropped guide
   - triggers and reviews skip it
   - `status` hides it unless `--all` is given
+
+### Message delivery
+
+Sends to the same chat are serialized. Before typing into a relaunched chat, wavedev waits up to 30 seconds for the current launch's `chat.started` (the harness's session-start hook). While waiting for hooks it must not hold the wave lock.
+
+`send` refuses pending plan or permission prompts. It uses the harness's dismissal keys (normally Escape) only for an open question form. For a live submit it pastes once, then presses Enter, retrying Enter alone with backoff unless the dialog changes. Confirmation requires `chat.prompt` from the current launch with `prompt` metadata matching the submitted text after normalization. A status-only `chat.prompt`, such as form dismissal, cannot confirm. Core keeps only the digest and event sequence locally, not the prompt text. If confirmation is expected but never arrives, the send fails without a `.sent` event.
+
+A busy harness may not submit anything immediately. Claude and Codex get one attempt while busy, recorded with `confirmed: false`; omp declares `busy_prompt` and can confirm a submission while working. A closed chat is resumed with the message as its launch prompt; that is also recorded with `confirmed: false`, not as a confirmed submit.
+
+Confirmation means the harness accepted the input, not that it finished the turn. Approving a plan can replace the process, so let queued messages reach the worker before handoff.
 
 ### Done check (the `done` tool)
 
@@ -358,19 +367,19 @@ If the check fails, the tool returns the reasons to the agent and nothing change
 
 | Event | Emitted by | Data |
 |---|---|---|
-| `chat.started` | adapter | session |
-| `chat.prompt` | adapter | |
+| `chat.started` | adapter | `session`; a `transcript_path` supplied by the hook is kept only in local state |
+| `chat.prompt` | adapter | Optional `prompt` is transient, omitted from the log and supplied only for actual submission; status-only events do not confirm a send |
 | `chat.idle` | adapter (turn ended) | `last_message` if available |
 | `chat.waiting` | adapter | `question` (structured or text), `kind`: `form` or `permission` |
 | `plan.proposed` | adapter | `plan` text if available; sets the chat to waiting with `kind = plan` |
-| `plan.approved` | adapter, or the `impl` command | `plan` text if available |
+| `plan.approved` | adapter, or the `impl` command | `plan` text if available; `worktree_refresh` explains a skipped refresh when the current start ref differs (§12) |
 | `file.edited` | adapter | `paths` |
-| `chat.ended` | launch script on process exit, `prune` or a harness switch | |
-| `chat.session_switched` | adapter (omp: a new session inside the same process, e.g. plan approval) | `previous_session`, `session`; applied only when `previous_session` matches the chat's session |
+| `chat.ended` | launch script on process exit, `prune` or replacement with a new chat | |
+| `chat.session_switched` | adapter (omp: a new session inside the same process, e.g. plan approval) | `previous_session`, `session`; applied only for the current launch and when `previous_session` matches the chat's session |
 | `wave.created`, `guide.behind` | core | |
-| `guide.started`, `guide.done` | core | `phase`, `chat`, `by` on start; `head`, `auto_claimed` (newly auto-claimed SHAs) on completion |
+| `guide.started`, `guide.done` | core | `phase`, `chat`, `by` and initial `worktree_start` SHA for isolated planning on start; `head`, `auto_claimed` (newly auto-claimed SHAs) on completion |
 | `change.recorded` | core | `id`, `kind`, `guides` |
-| `message.sent`, `findings.sent`, `guide_update.sent` | core | `by`, plus `review` for findings or `version` for updates |
+| `message.sent`, `findings.sent`, `guide_update.sent` | core | `by`, `confirmed` (boolean), plus `review` for findings or `version` for updates |
 | `review.started`, `review.done` | core | `guides`, plus `by` on start or `counts` on completion |
 | `commit.claimed` | core | `commits`: newly claimed SHAs |
 | `trigger.fired`, `trigger.failed` | core | trigger ID, plus error or exit code on failure |
@@ -388,7 +397,7 @@ Guide and review completion notices name the report or findings path. Guide noti
 
 ```python
 NAME = "claude"
-CAPS = {"preset_session", "ask", "plan_mode", "question_forms", "mcp"}
+CAPS = {"preset_session", "ask", "plan_mode", "question_forms", "plan_capture", "mcp"}
 
 def launch(chat: Chat, mode: str, prompt: str | None) -> Launch:
     """mode: start | resume | ask.
@@ -419,11 +428,11 @@ def doctor() -> list[str]:
     """Optional machine checks for `wavedev doctor`; one actionable problem per item (codex only)."""
 ```
 
-Core reads `preset_session` (wavedev assigns the session ID) and `ask` (read-only forks); the other harness capabilities are descriptive.
+Core reads `preset_session` (wavedev assigns the session ID), `ask` (read-only forks) and `busy_prompt` (a busy harness submits immediately and emits the same prompt hook as an idle harness). The other harness capabilities are descriptive.
 
 `Chat` carries the chat ID, role, guide, phase, profile name, profile `settings`, model, session, `cwd`, `add_dirs`, wave path, `harness_settings` (the `[harness.<name>]` config table, e.g. `[harness.omp.providers]`) and local `transcript_path`. It also provides the allowed tool names (`tools`) and the command arrays `mcp_argv` and `hook_argv`. Adapters use these arrays to invoke the same wavedev installation as the parent process.
 
-Hooks call `wavedev hook <harness> <native>` with JSON on stdin. The launch script sets `WAVEDEV_WAVE`, `WAVEDEV_CHAT` and `WAVEDEV_LAUNCH`. It calls the `exit` hook when the process exits. wavedev ignores exit notifications from superseded launches. Hook errors go to `local/hook-errors.log` rather than failing the agent.
+Hooks call `wavedev hook <harness> <native>` with JSON on stdin. The launch script sets `WAVEDEV_WAVE`, `WAVEDEV_CHAT` and `WAVEDEV_LAUNCH`. It calls the `exit` hook when the process exits. `chat.started` marks readiness and installs the reported session and transcript source only if `WAVEDEV_LAUNCH` matches the active launch in `local/handles.json`. An older launch cannot replace them or mark the new chat exited. Attach `prompt` metadata to `chat.prompt` only on actual submission, not on status changes such as form dismissal. Hook errors go to `local/hook-errors.log` rather than failing the agent.
 
 ### Built-in harnesses
 
@@ -436,7 +445,7 @@ Hooks call `wavedev hook <harness> <native>` with JSON on stdin. The launch scri
 | Questions | `AskUserQuestion` forms and permission notifications | `PermissionRequest` and, only when `default_mode_request_user_input` is on, `request_user_input` forms. `Interrupt` returns the chat to idle. | `ask` form HTML and tool approval requests |
 | Edits | `PostToolUse` for `Edit`, `Write`, `MultiEdit` and `NotebookEdit` | `PostToolUse` for `apply_patch`, parsing paths from `tool_input.command` | `tool_execution_end` for successful edits and writes |
 | Forms off | `--disallowedTools AskUserQuestion` | `-c tools.experimental_request_user_input.enabled=false` | `ask.enabled = false` in the launch config |
-| Transcript | Hook `transcript_path` | Hook `transcript_path` or session lookup | Session file, also used for `--resume`, which works from a different working directory |
+| Transcript | Hook `transcript_path` | Hook `transcript_path` or session lookup | Session file, also used for `--resume`; resuming can return to the session's original working directory |
 
 **Codex setup.** `wavedev setup codex` merges wavedev hooks into `hooks.json` under `CODEX_HOME` (default `~/.codex`). Review and trust the commands in Codex `/hooks`. They do nothing unless `WAVEDEV_CHAT` is set. wavedev launches Codex with `--no-daemon` so hooks inherit the chat's environment.
 
@@ -475,6 +484,8 @@ def doctor() -> list[str]: ...                                  # optional; repl
 
 tmux supports all five capabilities above. Tern supports all except status. Both accept `tabs`, `side`, `stack` and `tiled` layouts.
 
+For `send`, `type_text(handle, text, submit=False)` pastes without submitting and `keys(handle, "Enter")` submits the draft. Tern capture includes rendered surfaces; `peek` treats a blank capture as an error rather than returning an empty screen.
+
 The `none` frontend opens no panes. `plan` runs the planner in the current terminal. `start`, `manager` and `review` print `wavedev open <chat>` for the user to run. `none` cannot type or capture the screen, so `send`, `peek` and the screen fallback for `question` are unavailable.
 
 On any frontend, `wavedev open <chat>` runs the chat in the current terminal. It records the frontend's `own_handle` if available, otherwise a `none` handle containing the process ID and start time.
@@ -491,7 +502,7 @@ The `tool NAME --json` adapter command returns text in an envelope. Shell caller
 | `config(guide?)`: resolved settings and profiles; `docs`: list, read or search reference pages | ✓ | ✓ | | |
 | `manager()`: start the manager if not running | ✓ | ✓ | | |
 | `question(target)`: structured, or the screen fallback | ✓ | ✓ | | |
-| `send(target, text \| findings \| guide_update)` | ✓ | ✓ | | |
+| `send`: target and plain text, findings alone, or a guide update with optional note | ✓ | ✓ | | |
 | `ask(target, question)` | ✓ | ✓ | | |
 | `start(guides, profile?, plan?, isolation?, overrides?)`, `impl(guide)`, `review(guides, route?)` | ✓ | ✓ | | |
 | `prune(chats?)`, `reopen(target)`, `layout(mode, chats?)` | ✓ | ✓ | | |
@@ -507,12 +518,12 @@ The `tool NAME --json` adapter command returns text in an envelope. Shell caller
 Notes:
 - **Target resolution:** `target` accepts either a chat ID (`03-a`, `planner`, `R1`) or a guide ID (`03`, resolved to that guide's latest chat).
 - **`status` extras:** after guide rows, `status` lists missing change reasons, ongoing reviews, finished reviews whose chats have not exited, and chats waiting on a question (`kind`).
-- **Guide settings:** `set` accepts `plan`, `code_changes`, `isolation`, `profile`, `commit.instruct` and the role keys in §5. `start` validates and saves settings for all selected guides before launching workers. Its `overrides` maps keys to strings, e.g. `{"roles.impl.model": ":medium"}`. After implementation starts, `set` refuses isolation changes and profile changes that would move the worktree.
+- **Guide settings:** `set` accepts `plan`, `code_changes`, `isolation`, `profile`, `commit.instruct` and the role keys in §5. `start` validates and saves settings for all selected guides before launching workers. Its `overrides` maps keys to strings, e.g. `{"roles.impl.model": ":medium"}`. Isolation is fixed at guide start, and `set` refuses wave profile changes while the guide's worktree exists.
 - **`prune` and `reopen`:** `prune(chats?)` closes the specified chats, or only workers of done guides and finished reviewers when omitted. Closing triggers transcript export. `reopen(target)` reopens a closed chat's pane/session.
 - **Recording an amend:** the planner edits guide files with its own edit tool, then calls `record_change`. That takes a version snapshot and writes the entry. An edit without a `record_change` call shows up as drift. Guides are free-form, so only reports and findings have their shape enforced.
 - **Change kinds:** `record_change` lists and validates `amend`, `add`, `split`, `merge`, `drop` and `index` in the tool schema and CLI.
-- **Sending answers:** `send` dismisses a live question form with `dismiss_keys()` before typing. It refuses to answer a pending plan or permission request, even if the pane appears closed. Use `impl` to approve a plan or answer directly in the worker's terminal.
-- **Answer template:** only plain text from the planner uses `answer.md`, which labels the answer as approved by the user.
+- **Sending answers:** `send` refuses a pending plan or permission request, even if the pane appears closed. Use `impl` after approval or respond directly in the worker's terminal. See §6 for form dismissal and submit confirmation.
+- **Send modes:** send plain `text` alone, `findings` (a review ID) alone, or `guide_update: true` with optional `text`. With an update, the note follows the diff and reasons in one message (`wavedev send TARGET [TEXT ...] --guide-update`). Only plain text from the planner uses `answer.md`, which labels the answer as approved by the user.
 - **User confirmation for `commit`:** the commit tool can't enforce it. The manager and planner prompts require showing `commit_propose` output and getting the user's OK first.
 
 ### Session and reference commands
@@ -546,18 +557,19 @@ Notes:
 - **Drift check:** every snapshot, including the one `status` takes under the wave lock, commits unrecorded edits. An unrecorded edit to a guide or the index produces a `drift` entry with `why = null`. Reports and findings are versioned but do not produce change entries. wavedev attributes an edit to:
   - a chat, by scanning `file.edited` events in `events.jsonl` since the last snapshot (covering planner, manager, and workers)
   - otherwise the user
-- `send 03 --guide-update` sends the diff `seen.last_sent..current` for 03's file, plus the `why` of each change in between. It then sets `seen.last_sent`.
+- `send 03 --guide-update` sends the diff `seen.last_sent..current` for 03's file, plus the `why` of each change in between and an optional note. The `guide_update.sent` event advances `seen.last_sent`, including when the send is recorded with `confirmed: false`.
 - New guide files are detected as `add`.
 - `record_change` with `kind = merge/drop` also writes the front matter (`status`, `merged_into`, `dropped_reason`).
 - With `kind = split`, it sets `split_from` on the new guides.
 
 ## 12. Git (project repo)
 
-- **Base:** `HEAD` of the guide's working tree when implementation starts.
+- **Base:** `HEAD` of the guide's working tree when implementation starts, after any approval refresh. That is at plan approval, or at guide start if planning is skipped.
 - **Worktrees:**
   - `wave` isolation: one worktree at `<worktrees_dir>/wave` on branch `wavedev/<wave>/wave` (not `wavedev/<wave>`: git cannot hold that ref next to `wavedev/<wave>/<id>`, so wave and guide isolation can mix in one wave).
-  - `guide` isolation: `git worktree add <worktrees_dir>/<id> -b wavedev/<wave>/<id> <start>`, where `<start>` is the branch of the first `depends_on` guide if it has one, otherwise `HEAD`.
+  - `guide` isolation: `git worktree add <worktrees_dir>/<id> -b wavedev/<wave>/<id> <start>`, where `<start>` is the first `depends_on` guide's recorded branch if it exists, otherwise the project `HEAD`. Wavedev resolves the start ref when the guide starts; wave isolation starts from the project `HEAD`.
   - wavedev reuses existing worktrees and retained branches. If the worktrees directory is inside the repo, wavedev adds it to the common Git directory's `info/exclude`.
+  - At approval, if the current start ref differs, wavedev fast-forwards the plan worktree only if its `HEAD` has not advanced from the initial `HEAD`, its working tree is clean, and the update is a fast-forward. Otherwise it keeps the checkout and includes the reason in `plan.approved` data as `worktree_refresh`. Refresh never merges dependencies or overwrites local edits.
 - **Removal:** only by `wavedev worktree remove [<id>]` (omit `<id>` for `wave` isolation), never automatically. Branches are kept for merging unless `--delete-branch` is passed. Merging back is plain git.
 - **Review diff:** `.wavedev/reviews/R1.diff` concatenates each guide's saved patch or the diffs of its claimed commits. Shared commits and identical patches appear only once. A guide with `code_changes = false` can contribute no diff. The reviewer still gets its guide and report at `seen.done`.
 
@@ -570,7 +582,7 @@ Notes:
 | Adopt the current chat | Run `wavedev up <wave_dir> [--repo R] [--profile P] [--harness H] [--session ID] [--no-manager] [--no-handoff]` inside the chat. wavedev saves the selected profile, registers the detected or supplied harness session as planner and sets the active-wave pointer in a Git repo. If the planner profile uses a different harness, wavedev uses the first chat profile for the adopted harness and fails if there is none. |
 | Resume after adoption | Exit the original chat. An armed handoff runs `wavedev enter` automatically. Otherwise run it manually after exit, or use `wavedev open planner` with `none`. On tmux and Tern, `enter` resumes the planner with wavedev tools, starts the manager if needed and focuses the planner in the wave session. Set `auto_manager = false` or pass `--no-manager` to skip automatic manager startup. |
 | Manager | `wavedev manager`: a fresh chat seeded with the manager prompt, index and status. |
-| Workers | `start 01 03` → a `plan` chat per guide (or `impl` when the profile sets `plan = false`). The user talks to it directly. |
+| Workers | `start 01 03` → a `plan` chat per guide in its chosen checkout or worktree (or `impl` when the profile sets `plan = false`). The user talks to it directly. |
 | Worker question → planner | User: "help with 03" → the planner calls `question("03")`, explains, drafts. User approves → planner calls `send("03-a", answer)`. A decision becomes `record_change(amend, …, question=…)`. |
 | Guide change | Planner edits + `record_change` → 03 is marked behind. The user (or the planner, on request) runs `send --guide-update`. |
 | Sequences | `wavedev when 01 02 done -- review 01 02 --route each`; list with `wavedev triggers`, cancel with `wavedev cancel_trigger <id>`. |

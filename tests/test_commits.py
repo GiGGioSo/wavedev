@@ -24,7 +24,7 @@ def claims(wave, gid):
     return json.loads(tools.call(wave, "commits", {"guide": gid}, None))
 
 
-def test_done_claims_only_unowned_range_and_keeps_claim_on_reentry(wave):
+def test_done_claims_only_unowned_range_and_keeps_claim_on_reentry(wave, ready_chat):
     first, second = start(wave, "01"), start(wave, "02")
     repo = wave.parent / "repo"
     git(repo, "commit", "-qm", "first change", "--allow-empty")
@@ -35,6 +35,7 @@ def test_done_claims_only_unowned_range_and_keeps_claim_on_reentry(wave):
     with pytest.raises(WavedevError, match="commits"):
         tools.call(wave, "done", {}, second)
     assert claims(wave, "02") == [] and guides.load_state(wave, "02")["phase"] == "impl"
+    ready_chat(first)
     chats.send(wave, "01", "Check the change again", None)
     assert json.loads(tools.call(wave, "done", {}, first))["auto_claimed"] == []
     assert guides.load_state(wave, "01")["phase"] == "done"

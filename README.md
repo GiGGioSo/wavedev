@@ -116,7 +116,7 @@ Once the guides exist, you can ask the planner or manager to coordinate the work
 | `wavedev start 01 02` | Open a worker chat for each guide. |
 | `wavedev status` | Show progress, changed guides, questions and reviews. |
 | `wavedev question 03` | Read the worker’s pending question. |
-| `wavedev impl 01` | Approve guide 01’s plan and start implementation. |
+| `wavedev impl 01` | Approve guide 01’s plan and leave the harness’s plan UI. |
 | `wavedev review 01 02` | Review both completed guides together. |
 | `wavedev prune` | Close chats for completed guides and finished reviews; leave unfinished work open. |
 | `wavedev enter` | Return to the active wave’s planner. |
@@ -129,11 +129,11 @@ With `frontend = "none"`, use `wavedev open planner` or `wavedev open 02` to run
 
 **Progress.** A guide’s phase (`todo`, `plan`, `impl`, `done`) is separate from its chat’s activity (`working`, `waiting`, `idle`, `exited`). An idle worker may still have work left. To finish, it submits a report and calls `done`. wavedev checks its commits or saves a patch, depending on configuration.
 
-**Questions.** You can answer a worker directly or ask the planner to read the question in context and draft a reply for your approval. `wavedev send` delivers messages but refuses pending plan and permission prompts.
+**Questions.** You can answer a worker directly or ask the planner to read the question in context and draft a reply for your approval. `wavedev send` refuses pending plan and permission prompts. For live sends, wavedev checks that the harness accepted the message when it can; the send event marks a best-effort attempt as unconfirmed.
 
-**Changes to the plan.** Edit a guide yourself or revise it with the planner. `behind v1→v2` means the worker received version 1 and the guide is now at version 2. `wavedev changes 02` lists the change history. `wavedev send 02 --guide-update` sends the diff and the reason to that worker.
+**Changes to the plan.** Edit a guide yourself or revise it with the planner. `behind v1→v2` means wavedev last sent version 1 and the guide is now at version 2. `wavedev changes 02` lists the change history. `wavedev send 02 "Focus on the new edge case" --guide-update` sends the diff, reason and optional note as one message.
 
-**Git isolation.** Workers share your checkout by default (`none`). Before implementation starts, you can give the whole wave a separate worktree (`wave`) or each guide its own branch and worktree (`guide`). Nothing merges automatically. The plan has its own version history in `.wavedev/history.git`, separate from the project’s commits.
+**Git isolation.** Workers share your checkout by default (`none`). Before starting a guide, you can give the whole wave a shared worktree (`wave`) or each guide its own branch and worktree (`guide`). Its worker plans and implements in that directory; approving a plan in the harness normally keeps the same chat running. Nothing merges back automatically. The guides have their own version history in `.wavedev/history.git`, separate from the project’s commits.
 
 Concurrent guides in one checkout can auto-claim each other's commits at `done`. Prefer `isolation = "guide"` for concurrent work, or use `wavedev commits` to fix attribution.
 

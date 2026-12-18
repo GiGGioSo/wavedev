@@ -57,13 +57,15 @@ def _prepare_setting(wave, guide, state, key, raw, by):
             if value not in ("none", "wave", "guide"):
                 raise WavedevError("isolation must be none, wave or guide")
             if state["isolation"] is not None:
-                raise WavedevError("cannot change isolation after implementation starts")
+                raise WavedevError("cannot change isolation after the guide starts")
         if key == "profile" and value not in cfg["profiles"]:
             raise WavedevError(f"unknown profile: {value}")
-        if key == "profile" and state["isolation"] is not None:
+        if key == "profile" and state["worktree"]:
+            raise WavedevError("cannot change profile after the guide's worktree is created")
+        if key == "profile" and state["isolation"] == "none":
             after = config.resolve(wave, guide.meta, config.deep_merge(overrides, {"profile": value}))
             if after["worktrees_dir"] != cfg["worktrees_dir"]:
-                raise WavedevError("profile would move the guide's worktree after implementation started")
+                raise WavedevError("profile would move the guide's configured worktrees directory")
         *parents, field = key.split(".")
         for parent in parents:
             overrides = overrides.setdefault(parent, {})

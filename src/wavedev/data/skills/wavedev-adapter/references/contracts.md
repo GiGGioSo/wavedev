@@ -1,4 +1,4 @@
-# wavedev Adapter Contracts (v1.0)
+# wavedev Adapter Contracts
 
 ## Frontend Adapter (`adapters/frontend/<name>.py`)
 
@@ -41,6 +41,8 @@ def doctor() -> list[str]: ...  # Replaces the default `shutil.which(NAME)` chec
 - `open()` returns an opaque string `handle` (stored in `.wavedev/local/handles.json`) or `None` if this frontend cannot spawn panes (`none` mode).
 - `alive(handle)` returns `False` for dead, missing, or recycled panes (never raise on a dead pane).
 - Stamp a launch token (e.g. pane option or env var) and validate it in `_owner()` so closing/typing never hits a reused pane ID after restart.
+- `type_text(..., submit=False)` must paste without sending Enter. `keys(handle, "Enter")` submits the draft and can be called again without repasting. Only open question forms get dismissal keys.
+- `capture()` should include visible surfaces as well as terminal content if the frontend renders both. An empty or whitespace-only capture is an error for `peek`.
 - `own_handle({}, 0)` must return `None` when not running inside a pane owned by this frontend.
 - Raise `wavedev.core.WavedevError` on actionable CLI errors.
 
@@ -54,7 +56,7 @@ from pathlib import Path
 from wavedev.core.chats import Chat, Launch
 
 NAME = "<name>"  # Checked on PATH by `wavedev doctor`
-CAPS = {"preset_session", "ask", "plan_mode", "question_forms", "plan_capture", "mcp"}  # Declare only supported caps
+CAPS = {"preset_session", "ask", "plan_mode", "question_forms", "plan_capture", "mcp", "busy_prompt"}  # Declare only supported caps
 
 def launch(chat: Chat, mode: str, prompt: str | None) -> Launch: ...
 def translate(native: str, payload: dict, chat: Chat) -> list[dict]: ...
@@ -76,7 +78,7 @@ def doctor() -> list[str]: ...   # Replaces the default `shutil.which(NAME)` che
 
 **`Launch(argv, env={}, files={})`:**
 - `files` maps relative filenames to file contents written under `.wavedev/local/run/<chat>/`; reference them in `argv` or `env` as `{files}/<name>`.
-- `core/chats.py` automatically injects `WAVEDEV_WAVE`, `WAVEDEV_CHAT`, `settings.env`, `settings.args` (inserted before `--`), and wraps `argv` in `local/run/<chat>.sh` which calls `[*chat.hook_argv, "exit"]` on process exit.
+- `core/chats.py` injects `WAVEDEV_WAVE`, `WAVEDEV_CHAT`, `WAVEDEV_LAUNCH`, `settings.env` and `settings.args` (inserted before `--`). It wraps `argv` in `local/run/<chat>.sh`, which calls `[*chat.hook_argv, "exit"]` on process exit. Native hooks must inherit the launch identifier.
 - **Modes:**
   - `"start"`: start a new session (if `"preset_session"` in `CAPS`, `chat.session` is pre-assigned UUID).
   - `"resume"`: resume `chat.session` (raise `ValueError` if `chat.session` is missing; leave plan mode when `chat.phase == "impl"`).
@@ -84,15 +86,18 @@ def doctor() -> list[str]: ...   # Replaces the default `shutil.which(NAME)` che
 - Merge `chat.settings.get("config", {})` using `wavedev.core.config.deep_merge` while preserving wavedev's hooks/tools.
 
 **Shared events returned by `translate(native, payload, chat)`** (each item `{"name": "...", "data": {...}}`; return `[]` for unknown events):
-- `chat.started` — `{"session": str, "transcript_path": str | None}`
-- `chat.session_switched` — `{"previous_session": str, "session": str, "transcript_path": str | None}`
-- `chat.prompt` — `{}`
+- `chat.started` — `{"session": str, "transcript_path": str | None}`. Emit for each launch, including resume. The matching launch becomes ready for delivery and owns the session and transcript source, even if the session changed on resume.
+- `chat.session_switched` — `{"previous_session": str, "session": str, "transcript_path": str | None}`. Only the current launch can change its own session.
+- `chat.prompt` — `{"prompt": str}` with the actual submitted text, or `{}` for a status-only transition such as form dismissal. Only matching `prompt` metadata from the current launch confirms a send. Core retains its digest and event sequence locally, never the text in the event log.
 - `chat.idle` — `{"last_message": str}` (optional)
 - `chat.waiting` — `{"kind": "form" | "permission", "question": dict | str}`
 - `plan.proposed` — `{"plan": str}` (optional)
 - `plan.approved` — `{"plan": str}` (optional)
 - `file.edited` — `{"paths": [str, ...]}`
 - Optional adapter-namespaced events: `f"{NAME}.<Native>"`
+
+`busy_prompt` means a busy chat can submit immediately and emit `chat.prompt` with the submitted text.
+Without that capability, core attempts a busy send once and records it as unconfirmed.
 
 ---
 

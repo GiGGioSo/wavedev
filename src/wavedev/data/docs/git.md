@@ -2,11 +2,12 @@
 
 Choose where workers edit, how completion records work and when to remove worktrees.
 
-## Choose isolation before implementation
+## Choose isolation before starting a guide
 
-`isolation` controls the working directory for implementation. Set the wave default in TOML,
-use `wavedev set 01 isolation guide` or pass `wavedev start 01 --isolation guide`.
-You cannot change isolation after implementation starts.
+`isolation` controls the worker's directory from its first launch, including read-only planning.
+Set the wave default in TOML, use `wavedev set 01 isolation guide` or pass
+`wavedev start 01 --isolation guide`. Isolation is fixed at `start`, and `set` refuses wave
+profile changes while the guide's worktree exists.
 
 - `none` (default): edit directly in the project checkout. Other workers can touch the same files.
 - `wave`: share one separate worktree and branch among workers using wave isolation.
@@ -19,16 +20,25 @@ A shared worktree uses the `wave` subdirectory and branch `wavedev/<wave>/wave`.
 Guide 01 uses subdirectory `01` and branch `wavedev/<wave>/01`.
 A worktree directory under the project is excluded locally through Git's `info/exclude`.
 
-New branches normally start at project `HEAD`. With guide isolation, the first `depends_on`
-entry supplies the starting branch if it has a recorded branch that still exists.
-This does not merge all dependencies. A retained branch is reused when recreating its worktree.
-An existing worktree must be on the expected branch.
+New branches are based on the refs at guide start. They normally start at project `HEAD`.
+With guide isolation, the first `depends_on` entry supplies the starting branch if it has
+a recorded branch that still exists. This does not merge all dependencies. A retained branch
+is reused when recreating its worktree. An existing worktree must be on the expected branch.
 
 ## Base and head
 
-The guide's `base` records the working tree's commit at entry to implementation.
-`head` records the commit at completion. In a shared checkout the range `base..head`
-can include work by other guides. Check claims rather than assuming every change belongs to you.
+At plan approval, wavedev can fast-forward the worktree to the current start ref only if
+its `HEAD` is still the initial `HEAD`, the worktree is clean and the update is a fast-forward.
+If the ref differs but the worktree cannot be refreshed, `plan.approved` includes a
+`worktree_refresh` reason; the checkout stays as it is.
+
+The guide's `base` records the resulting working tree commit at approval, or the commit at
+start if planning is skipped. `head` records the commit at completion. In a shared checkout
+the range `base..head` can include work by other guides; check claims.
+
+An isolated guide already planning in the main checkout before this change gets a new
+implementation chat in the worktree rather than resuming in the old directory. When wavedev
+captured the plan, the new chat includes a link to it.
 
 ## Commit mode
 

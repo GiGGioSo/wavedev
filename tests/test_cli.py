@@ -205,7 +205,7 @@ def test_worker_cannot_approve_or_prune_via_cli(wave, fake_frontend, monkeypatch
     assert cli.main([*prefix, "status"]) == 0
 
 
-def test_cli_worker_lifecycle(wave, fake_frontend, capsys):
+def test_cli_worker_lifecycle(wave, fake_frontend, capsys, ready_chat):
     def run(*args):
         return cli.main(["--wave", str(wave), *args])
 
@@ -217,11 +217,12 @@ def test_cli_worker_lifecycle(wave, fake_frontend, capsys):
     assert run("start", "01") == 1
     assert run("impl", "01") == 0
     assert guides.load_state(wave, "01")["phase"] == "impl"
+    env = ready_chat(worker)
 
     question = {"items": [{"q": "Pick one", "options": ["a", "b"]}]}
     hook = subprocess.run([sys.executable, "-m", "wavedev", "hook", "fake", "chat.waiting"],
                           input=json.dumps({"kind": "form", "question": question}), text=True,
-                          env=os.environ | {"WAVEDEV_WAVE": str(wave), "WAVEDEV_CHAT": worker})
+                          env=os.environ | env)
     assert hook.returncode == 0
     capsys.readouterr()
     assert run("question", worker) == 0
@@ -230,7 +231,15 @@ def test_cli_worker_lifecycle(wave, fake_frontend, capsys):
     assert run("send", "01", "choose", "a") == 0
     frontend = fake_frontend()
     pane, = frontend["panes"].values()
-    assert pane["typed"] == ["choose a"] and pane["keys"] == ["Escape"]
+    assert pane["submitted"] == ["choose a"] and pane["keys"] == ["Escape", "Enter"]
+    assert run("peek", worker) == 1
+    assert "empty" in capsys.readouterr().err
+    (wave / "01_task.md").write_text("New scope\n")
+    assert run("send", "01", "--guide-update", "one note") == 0
+    frontend = fake_frontend()
+    pane, = frontend["panes"].values()
+    assert len(pane["submitted"]) == 2
+    assert pane["submitted"][-1].index("+New scope") < pane["submitted"][-1].index("one note")
     pane["screen"] = "first line\nlast line\n"
     Path(os.environ["FAKE_FRONTEND"]).write_text(json.dumps(frontend))
     capsys.readouterr()
@@ -420,10 +429,11 @@ def test_set_changes_next_start_but_worker_cannot_override(wave, monkeypatch, ca
     assert guides.load_state(wave, "01")["overrides"] == {"plan": False}
 
 
-def test_events_pages_forward_from_sequence(wave, capsys):
+def test_events_pages_forward_from_sequence(wave, capsys, ready_chat):
     (wave / "01_task.md").touch()
     prefix = ["--wave", str(wave)]
     assert cli.main([*prefix, "start", "1"]) == 0
+    ready_chat("01-a")
     assert cli.main([*prefix, "send", "1", "continue"]) == 0
     capsys.readouterr()
     rows = store.read_jsonl(wave / ".wavedev/events.jsonl")

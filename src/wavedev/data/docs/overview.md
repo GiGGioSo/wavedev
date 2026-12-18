@@ -46,8 +46,10 @@ Use commands and tools for state changes; don't edit generated records.
 ## Guide lifecycle: todo -> plan -> impl -> done
 
 1. Inspect `wavedev config 01` before launch. Run `wavedev start 01` for a todo guide.
-2. During planning, read the proposal and resolve questions. Approve with `wavedev impl 01`.
-   If planning is unnecessary, `start 01 --no-plan` enters implementation directly.
+   Choose isolation first: with guide or wave isolation, planning starts in the worktree.
+2. During planning, read the proposal and resolve questions. Approve in the worker's plan UI,
+   or run `wavedev impl 01` to approve and leave that UI. If planning is unnecessary,
+   `start 01 --no-plan` enters implementation directly.
 3. The worker implements, checks its work, submits a report and calls `done`.
    Ending a turn or closing a pane does not complete the guide.
 4. Check `wavedev status` and optionally run `wavedev review 01` for a separate review.

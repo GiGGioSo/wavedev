@@ -20,8 +20,11 @@ _TOOLS = {
     "question": ("Read the current question or screen for a chat.", {"target": _STRING}, {}),
     "ask": ("Ask a chat a question in a read-only fork of its session; its live chat is untouched.",
             {"target": _STRING, "question": _STRING}, {}),
-    "send": ("Send text, review findings, or a guide update to a chat or guide.", {"target": _STRING},
-             {"text": _STRING, "findings": _STRING, "guide_update": {"type": "boolean"}}),
+    "send": ("Send text, saved review findings alone, or a guide update followed by an optional note.",
+             {"target": _STRING | {"description": "Chat or guide ID."}},
+             {"text": _STRING | {"description": "Message, or note appended to a guide update."},
+              "findings": _STRING | {"description": "Review ID; do not combine with other send modes."},
+              "guide_update": {"type": "boolean", "description": "Send the guide diff and reasons, then optional text."}}),
     "record_change": ("Record a guide or index change. Use amend for guide edits and index for index edits.",
                       {"kind": {"type": "string", "enum": list(history.KINDS)}, "guides": _STRINGS, "why": _STRING},
                       {"question": _STRING, "split_from": _STRING, "merged_into": _STRING}),
@@ -191,7 +194,7 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
         case "send":
             if "findings" in args:
                 if "text" in args or args.get("guide_update"):
-                    raise WavedevError("send requires exactly one of text, findings or guide_update=true")
+                    raise WavedevError("findings cannot be combined with text or guide_update=true")
                 return reviews.send(wave, args["target"], args["findings"], caller)
             return chats.send(wave, args["target"], args.get("text"), caller, guide_update=args.get("guide_update", False))
         case "record_change":

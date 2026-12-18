@@ -50,7 +50,8 @@ For a multi-guide `review`, all guides must resolve to the same review chat, har
 `wavedev set GUIDE KEY VALUE` records a wave-local change for that guide.
 No edits to `~/.config/wavedev/config.toml` are needed. Supported general keys are
 `profile`, `plan`, `code_changes`, `isolation` and `commit.instruct`.
-Choose isolation before implementation starts.
+Choose isolation before starting the guide; a wave profile change is refused while the guide's
+worktree exists.
 
 For `<role>` equal to `plan`, `impl`, `review` or `ask`, use these keys:
 
@@ -104,11 +105,14 @@ if enabled for plan or impl. A non-empty chat `prompt` beats a role `prompt`, wh
 the template. `ask` accepts includes but keeps its question template.
 For one guide, use a `role_overrides` mapping in its front matter, not `set` or `start --set`.
 
-When approval resumes the plan chat, the approval message adds impl role and chat includes
-that were not in the plan prompt, without duplicates. New includes can trigger a resume even
-when the launch settings match. Neither `role_overrides.impl.prompt` nor the impl chat's
-`prompt` is sent in that handoff: the plan prompt already covers implementation. Those
-replacements apply only to a new impl chat, when planning is skipped or approval switches harness.
+Native approval keeps the worker running if the chat profile, model, harness and handoff
+includes do not require a relaunch. Explicit `impl` relaunches to leave the harness's plan UI.
+When the same chat resumes, the approval message adds impl role and chat includes that were
+not in the plan prompt, without duplicates. New includes can trigger a resume even when the
+launch settings match. Neither `role_overrides.impl.prompt` nor the impl chat's `prompt`
+is sent in that handoff: the plan prompt already covers implementation. Those replacements
+apply only to a new impl chat: when planning is skipped, approval switches harness, or a
+legacy plan chat must move from the main checkout into its worktree.
 
 ## Chat options
 

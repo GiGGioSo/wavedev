@@ -12,7 +12,8 @@ CLI flags are not tool arguments. In omp the read-only `ask` tool is called `wav
 - `status`: show progress, waiting chats, ongoing reviews and finished reviews with chats still open;
   `all` includes additional state.
 - `events`: read recent events, or page forward with `since` and `limit`.
-- `peek`: inspect a target screen. `question`: read its pending question or screen.
+- `peek`: inspect a target screen; a blank capture is an error.
+  `question`: read its pending question or fall back to the screen.
 - `ask`: pass a `target` and `question` to a read-only fork; the live chat is untouched.
 
 From a shell, use `wavedev question TARGET` or `wavedev events` for direct JSON output.
@@ -23,6 +24,7 @@ From a shell, use `wavedev question TARGET` or `wavedev events` for direct JSON 
 `manager` brings up the manager chat. `start` takes a list of guide IDs in `guides`.
 Optional `profile`, `plan` and `isolation` select a wave profile, planning mode and working tree.
 When `plan` is true, `start` launches `roles.plan` first and switches to `roles.impl` on approval.
+With isolation, the worker plans in the worktree from its first launch.
 Pass `model` and/or `harness` to override both `plan` and `impl`, or `overrides` for role-specific keys. For example:
 
 ```json
@@ -38,15 +40,26 @@ Pass `model` and/or `harness` to override both `plan` and `impl`, or `overrides`
 `isolation`, `profile`, `commit.instruct`, `roles.<role>`, `roles.<role>.model` and
 `roles.<role>.harness`. The role must be `plan`, `impl`, `review` or `ask`.
 Use a named chat for `roles.<role>`, `:medium` to change only model effort,
-or an empty string to clear a role override. See the `profiles` page for examples.
+or an empty string to clear a role override. Isolation is fixed at `start`; `set` refuses
+wave profile changes while the guide's worktree exists. See `profiles` for examples.
 
 ## Planner and manager: send versus impl
 
-`send` takes a target and exactly one of `text`, `findings` (review ID) or `guide_update: true`.
-Use it to answer a normal question, relay a saved review section or refresh a behind worker.
-It refuses pending plans and permissions. Do not send text pretending to approve them.
-Use `impl` with the guide ID only after the user approves the plan.
-Have the user respond to a permission request in the worker's terminal.
+`send` takes a target and one of three modes:
+
+- `text` alone answers a normal question or sends a note.
+- `findings` alone relays a review's saved section; pass the review ID.
+- `guide_update: true` refreshes a behind worker. Optional `text` follows the guide diff
+  and reasons in the same message.
+
+`send` dismisses open question forms but refuses pending plans and permissions.
+Use `impl` with the guide ID only after the user approves the plan. It relaunches the
+worker to exit the plan UI. Have the user respond to permissions in the worker's terminal.
+
+A `.sent` event with `confirmed: false` means wavedev attempted delivery without submit
+evidence, as for a busy Claude or Codex chat or a closed chat resumed with a launch prompt.
+Do not treat that as a confirmed submission. A guide update recorded as sent still advances
+the guide's last-sent version.
 
 ## Planner and manager: coordinate
 

@@ -1,3 +1,4 @@
+import gzip
 import json
 import os
 import shlex
@@ -10,8 +11,10 @@ import pytest
 from wavedev.core import WavedevError, chats, events, git, guides, prompts, store
 
 
-def native(wave, cid, name, data):
-    chats.hook("fake", name, json.dumps(data), {"WAVEDEV_CHAT": cid, "WAVEDEV_WAVE": str(wave)})
+def native(wave, cid, name, data, *, launch=None):
+    env = {"WAVEDEV_CHAT": cid, "WAVEDEV_WAVE": str(wave),
+           "WAVEDEV_LAUNCH": launch or store.read_json(wave / ".wavedev/local/handles.json")[cid]["launch"]}
+    chats.hook("fake", name, json.dumps(data), env)
 
 
 def test_hooks_transition_plan_and_route_answer(wave, fake_frontend):
@@ -29,7 +32,7 @@ def test_hooks_transition_plan_and_route_answer(wave, fake_frontend):
     with pytest.raises(WavedevError):
         chats.start_guides(wave, ["01"], by="manager")
     native(wave, cid, "chat.started", {"session": record["session"], "transcript_path": "/private/log"})
-    native(wave, cid, "chat.started", {"session": "other", "transcript_path": "/nested/log"})
+    native(wave, cid, "chat.started", {"session": "other", "transcript_path": "/nested/log"}, launch="old")
     assert chats.read(wave, cid)["session"] == record["session"]
     assert store.read_json(wave / ".wavedev/local/handles.json")[cid]["transcript_path"] == "/private/log"
     assert "/private/log" not in (wave / ".wavedev/events.jsonl").read_text()
@@ -45,7 +48,7 @@ def test_hooks_transition_plan_and_route_answer(wave, fake_frontend):
     assert chats.question(wave, "1") == {"chat": cid, "status": "waiting", "question": {"kind": "form", "items": [{"q": "which?"}]}}
     chats.send(wave, "01", "choice $2", by="planner")
     pane = fake_frontend()["panes"][chats.handle(wave, cid)]
-    assert pane["keys"] == ["Escape"] and "choice $2" in pane["typed"][-1]
+    assert pane["keys"] == ["Escape", "Enter"] and "choice $2" in pane["submitted"][-1]
     assert pane["typed"][-1] != "choice $2"
 
 
@@ -405,7 +408,7 @@ def test_read_refuses_record_with_wrong_identity(wave):
         chats.read(wave, "planner")
 
 
-def test_failed_respawn_blocks_send_until_impl_retry(wave, fake_frontend):
+def test_failed_respawn_blocks_send_until_impl_retry(wave, fake_frontend, ready_chat):
     (wave / "01_task.md").touch()
     cid, = chats.start_guides(wave, ["1"], by=None)
     config = wave / ".wavedev/config.toml"
@@ -417,6 +420,7 @@ def test_failed_respawn_blocks_send_until_impl_retry(wave, fake_frontend):
     with pytest.raises(WavedevError, match="impl 01"):
         chats.send(wave, cid, "premature", by=None)
     chats.impl(wave, "1", by=None)
+    ready_chat(cid)
     chats.send(wave, cid, "ready", by=None)
     assert fake_frontend()["panes"][chats.handle(wave, cid)]["typed"] == ["ready"]
     assert [e["name"] for e in store.read_jsonl(wave / ".wavedev/events.jsonl")].count("plan.approved") == 1
@@ -466,7 +470,7 @@ def test_mismatched_harness_cannot_close_chat(wave):
     assert "claude" in (local / "hook-errors.log").read_text()
 
 
-def test_opaque_pid_handle_uses_owning_frontend(wave, monkeypatch, fake_frontend):
+def test_opaque_pid_handle_uses_owning_frontend(wave, monkeypatch, fake_frontend, ready_chat):
     cid = chats.start_chat(wave, "manager")["id"]
     old = chats.handle(wave, cid)
     chats.prune(wave, [cid], by=None)
@@ -476,7 +480,89 @@ def test_opaque_pid_handle_uses_owning_frontend(wave, monkeypatch, fake_frontend
     Path(os.environ["FAKE_FRONTEND"]).write_text(json.dumps(state))
     monkeypatch.setenv("FAKE_PANE", pane)
     assert "pid" not in chats.open_argv(wave, cid)
+    ready_chat(cid)
     assert chats.layout(wave, "tabs", [cid]) == [cid]
     monkeypatch.setenv("WAVEDEV_FRONTEND", "none")
     chats.send(wave, cid, "hello", by=None)
     assert fake_frontend()["panes"][pane]["typed"] == ["hello"]
+
+
+def test_respawn_follows_current_session_for_ask_and_export(wave, ready_chat):
+    (wave / "01_task.md").touch()
+    cid, = chats.start_guides(wave, ["01"], None)
+    old = ready_chat(cid)["WAVEDEV_LAUNCH"]
+    chats.impl(wave, "01", None)
+    new_path = wave.parent / "continuation.jsonl"
+    new_path.write_bytes(b'{"turn":"continued"}\n')
+    native(wave, cid, "chat.started", {"session": "continued", "transcript_path": str(new_path)})
+    native(wave, cid, "chat.started", {"session": "stale", "transcript_path": "/old.jsonl"}, launch=old)
+    native(wave, cid, "chat.session_switched", {"previous_session": "continued", "session": "stale"}, launch=old)
+    assert json.loads(chats.ask(wave, cid, "Which session?"))["session"] == "continued"
+    chats.prune(wave, [cid], None)
+    transcript = chats.read(wave, cid)["transcript"]
+    assert gzip.decompress((wave / transcript).read_bytes()) == new_path.read_bytes()
+
+
+@pytest.mark.parametrize("silent_dismiss", [False, True])
+def test_back_to_back_sends_dismiss_only_the_pending_form(wave, ready_chat, fake_frontend, monkeypatch, silent_dismiss):
+    cid = chats.start_chat(wave, "manager")["id"]
+    ready_chat(cid)
+    native(wave, cid, "chat.waiting", {"kind": "form", "question": "Which?"})
+    if silent_dismiss:
+        monkeypatch.setattr(chats, "_FORM_DISMISS_TIMEOUT", 0)
+        frontend = fake_frontend()
+        frontend["panes"][chats.handle(wave, cid)]["silent_dismiss"] = True
+        Path(os.environ["FAKE_FRONTEND"]).write_text(json.dumps(frontend))
+    chats.send(wave, cid, "first", None)
+    native(wave, cid, "chat.idle", {})
+    chats.send(wave, cid, "second", None)
+    pane = fake_frontend()["panes"][chats.handle(wave, cid)]
+    assert pane["submitted"] == ["first", "second"]
+    assert pane["keys"] == ["Escape", "Enter", "Enter"]
+    sent = [e for e in store.read_jsonl(wave / ".wavedev/events.jsonl") if e["name"] == "message.sent"]
+    assert [event["data"]["confirmed"] for event in sent] == [True, True]
+
+
+def test_send_during_respawn_never_pastes_before_ready(wave, fake_frontend, ready_chat, monkeypatch):
+    (wave / "01_task.md").touch()
+    cid, = chats.start_guides(wave, ["01"], None)
+    ready_chat(cid)
+    chats.impl(wave, "01", None)
+    monkeypatch.setattr(chats, "_READY_TIMEOUT", 0.02)
+    with pytest.raises(WavedevError, match="has not started"):
+        chats.send(wave, cid, "premature", None)
+    assert fake_frontend()["panes"][chats.handle(wave, cid)]["typed"] == []
+    ready_chat(cid)
+    assert chats.send(wave, cid, "now ready", None) == cid
+
+
+@pytest.mark.parametrize("dropped", [1, 3])
+def test_send_retries_enter_but_not_the_paste(wave, ready_chat, fake_frontend, monkeypatch, dropped):
+    cid = chats.start_chat(wave, "manager")["id"]
+    ready_chat(cid)
+    native(wave, cid, "chat.idle", {})
+    monkeypatch.setattr(chats, "_SUBMIT_WAITS", (0.01, 0.01, 0.01))
+    handle = chats.handle(wave, cid)
+    frontend = fake_frontend()
+    frontend["panes"][handle]["ignore_enter"] = dropped
+    Path(os.environ["FAKE_FRONTEND"]).write_text(json.dumps(frontend))
+    if dropped == 1:
+        chats.send(wave, cid, "one draft", None)
+    else:
+        with pytest.raises(WavedevError, match="did not confirm"):
+            chats.send(wave, cid, "one draft", None)
+    pane = fake_frontend()["panes"][handle]
+    assert pane["typed"] == ["one draft"]
+    assert pane["keys"] == ["Enter"] * min(3, dropped + 1)
+    sent = [e["data"]["confirmed"] for e in store.read_jsonl(wave / ".wavedev/events.jsonl")
+            if e["name"] == "message.sent"]
+    assert sent == ([True] if dropped == 1 else [])
+
+
+def test_busy_harness_without_submit_hook_does_not_retry(wave, ready_chat, fake_frontend):
+    cid = chats.start_chat(wave, "manager")["id"]
+    ready_chat(cid)
+    chats.send(wave, cid, "while working", None)
+    pane = fake_frontend()["panes"][chats.handle(wave, cid)]
+    assert pane["submitted"] == ["while working"] and pane["keys"] == ["Enter"]
+    assert store.last_jsonl(wave / ".wavedev/events.jsonl")["data"]["confirmed"] is False

@@ -52,18 +52,18 @@ def test_wave_worktree_reuse_and_explicit_removal(wave, capsys):
         git.remove_worktree(wave, None, False)
 
 
-def test_approval_moves_pane_into_worktree(wave, fake_frontend):
+def test_approval_changes_profile_in_existing_worktree(wave, fake_frontend):
     guide(wave, "01", "isolation: guide\nroles: {plan: default, impl: cheap}\n"
           "chats: {default: {model: thinker}, cheap: {model: builder}}")
     cid, = chats.start_guides(wave, ["1"], by=None)
     record = chats.read(wave, cid)
     pane = chats.handle(wave, cid)
-    assert record["cwd"] == str(git.repo(wave))
+    cwd = git.repo(wave) / ".wavedev-worktrees/wave/01"
+    assert record["cwd"] == fake_frontend()["panes"][pane]["cwd"] == str(cwd)
     assert (record["profile"], record["model"]) == ("default", "thinker")
     chats.impl(wave, "1", by=None)
     state = guides.load_state(wave, "01")
     assert state["isolation"] == "guide" and state["chats"] == [cid]
-    cwd = git.repo(wave) / ".wavedev-worktrees/wave/01"
     new = chats.read(wave, cid)
     assert new["session"] == record["session"] and new["profile"] == "cheap" and new["role"] == "impl"
     assert new["model"] == "builder"
@@ -74,17 +74,24 @@ def test_approval_moves_pane_into_worktree(wave, fake_frontend):
     assert not cwd.exists() and not git.run(git.repo(wave), "branch", "--list", state["branch"]).stdout
 
 
-def test_observed_approval_respawns_in_worktree(wave, fake_frontend):
-    guide(wave, "01", "isolation: guide")
+@pytest.mark.parametrize("isolation", ["guide", "wave"])
+def test_observed_approval_stays_in_worktree_without_respawn(wave, fake_frontend, ready_chat, isolation):
+    guide(wave, "01", f"isolation: {isolation}")
     cid, = chats.start_guides(wave, ["1"], by=None)
-    env = {"WAVEDEV_CHAT": cid, "WAVEDEV_WAVE": str(wave)}
+    env = ready_chat(cid)
     pane = chats.handle(wave, cid)
+    cwd = git.repo(wave) / ".wavedev-worktrees/wave" / ("01" if isolation == "guide" else "wave")
+    assert fake_frontend()["panes"][pane]["cwd"] == chats.read(wave, cid)["cwd"] == str(cwd)
+    assert guides.load_state(wave, "01")["base"] is None
+    with pytest.raises(WavedevError, match="isolation"):
+        guides.set_setting(wave, "01", "isolation", "none", None)
+    with pytest.raises(WavedevError, match="worktree"):
+        guides.set_setting(wave, "01", "profile", "default", None)
     chats.hook("fake", "plan.approved", '{"plan":"go"}', env)
-    chats.hook("fake", "respawn", "", env)
     state = guides.load_state(wave, "01")
-    cwd = git.repo(wave) / ".wavedev-worktrees/wave/01"
     assert state["base"] == git.head(cwd) and (wave / ".wavedev/plans/01.md").read_text() == "go"
     assert fake_frontend()["panes"][pane]["cwd"] == chats.read(wave, cid)["cwd"] == str(cwd)
+    assert store.read_json(wave / ".wavedev/local/handles.json")[cid]["launch"] == env["WAVEDEV_LAUNCH"]
 
 
 def test_switching_harness_starts_fresh_chat_in_original_pane(wave, fake_frontend):
@@ -123,15 +130,70 @@ def test_approval_of_closed_pane_updates_reopen_directory(wave, fake_frontend):
     assert fake_frontend()["panes"][chats.handle(wave, cid)]["cwd"] == str(cwd)
 
 
-def test_failed_worktree_creation_does_not_approve_plan(wave):
+def test_failed_worktree_creation_does_not_start_guide(wave):
     guide(wave, "01", "isolation: guide")
-    chats.start_guides(wave, ["1"], by=None)
     path = git.repo(wave) / ".wavedev-worktrees/wave/01"
     path.mkdir(parents=True)
     with pytest.raises(WavedevError):
-        chats.impl(wave, "1", by=None)
-    assert guides.load_state(wave, "01")["phase"] == "plan"
-    assert "plan.approved" not in [event["name"] for event in store.read_jsonl(wave / ".wavedev/events.jsonl")]
+        chats.start_guides(wave, ["1"], by=None)
+    assert guides.load_state(wave, "01")["phase"] == "todo"
+    assert not list((wave / ".wavedev/chats").glob("01-*.json"))
+
+
+def test_legacy_plan_chat_is_replaced_not_resumed_in_new_directory(wave, fake_frontend, ready_chat):
+    guide(wave, "01", "isolation: none")
+    cid, = chats.start_guides(wave, ["01"], None)
+    env = ready_chat(cid)
+    pane = chats.handle(wave, cid)
+    assert chats.read(wave, cid)["cwd"] == str(git.repo(wave))
+    # 1.3.0 did not persist isolation while the worker was planning.
+    guides.save_state(wave, guides.load_state(wave, "01") | {"isolation": None})
+    guide(wave, "01", "isolation: guide")
+    chats.hook("fake", "plan.proposed", '{"plan":"the approved plan"}', env)
+    chats.impl(wave, "01", None)
+
+    old, new = guides.load_state(wave, "01")["chats"]
+    assert old == cid and chats.read(wave, old)["status"] == "exited"
+    assert chats.handle(wave, old) is None and chats.handle(wave, new) == pane
+    cwd = git.repo(wave) / ".wavedev-worktrees/wave/01"
+    assert Path(fake_frontend()["panes"][pane]["cwd"]) == Path(chats.read(wave, new)["cwd"]) == cwd
+    script = Path(fake_frontend()["panes"][pane]["argv"][1]).read_text()
+    assert f"fake-agent start {new}" in script and ".wavedev/plans/01.md" in script
+    assert (wave / ".wavedev/plans/01.md").read_text() == "the approved plan"
+
+
+@pytest.mark.parametrize("blocked", [None, "dirty", "committed", "diverged"])
+def test_plan_approval_refreshes_only_clean_untouched_worktrees(wave, blocked):
+    guide(wave, "01", "plan: false\nisolation: guide")
+    guide(wave, "02", 'isolation: guide\ndepends_on: ["01"]')
+    dep, dependent = chats.start_guides(wave, ["01", "02"], None)
+    source, cwd = (Path(chats.read(wave, c)["cwd"]) for c in (dep, dependent))
+    initial = git.head(cwd)
+    assert initial == git.head(source)
+    if blocked == "dirty":
+        (cwd / "keep").touch()
+    elif blocked == "committed":
+        git.run(cwd, "commit", "--allow-empty", "-m", "worker commit")
+    elif blocked == "diverged":
+        git.run(source, "switch", "--orphan", "rewritten")
+        git.run(source, "commit", "--allow-empty", "-m", "new root")
+        git.run(source, "branch", "-f", "wavedev/wave/01", "HEAD")
+    if blocked != "diverged":
+        (source / "dependency").write_text("done")
+        git.run(source, "add", "dependency")
+        git.run(source, "commit", "-m", "finish dependency")
+    before = git.head(cwd)
+    target = git.run(source, "rev-parse", "refs/heads/wavedev/wave/01").stdout.strip()
+    assert target != initial
+
+    chats.impl(wave, "02", None)
+
+    assert guides.load_state(wave, "02")["base"] == git.head(cwd) == (before if blocked else target)
+    approval, = [e for e in store.read_jsonl(wave / ".wavedev/events.jsonl") if e["name"] == "plan.approved"]
+    if blocked:
+        assert approval["data"]["worktree_refresh"].startswith("skipped:")
+    else:
+        assert (cwd / "dependency").read_text() == "done"
 
 
 def test_worktrees_mix_isolation_and_survive_removal(wave):

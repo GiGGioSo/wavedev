@@ -9,11 +9,11 @@ from wavedev.core import chats, events, store
 def test_exit_then_prune_replaces_full_transcript(wave):
     cid = chats.start_chat(wave, "planner")["id"]
     source = wave.parent / "private.jsonl"
-    env = {"WAVEDEV_WAVE": str(wave), "WAVEDEV_CHAT": cid}
+    env = {"WAVEDEV_WAVE": str(wave), "WAVEDEV_CHAT": cid,
+           "WAVEDEV_LAUNCH": store.read_json(wave / ".wavedev/local/handles.json")[cid]["launch"]}
     source.write_bytes(b'{"turn":1}\n')
     session = chats.read(wave, cid)["session"]
     chats.hook("fake", "chat.started", json.dumps({"session": session, "transcript_path": str(source)}), env)
-    env["WAVEDEV_LAUNCH"] = store.read_json(wave / ".wavedev/local/handles.json")[cid].get("launch")
     chats.hook("fake", "exit", "", env)
     relative = Path(chats.read(wave, cid)["transcript"])
     assert relative == Path(f".wavedev/transcripts/{cid}.jsonl.gz")
@@ -30,7 +30,8 @@ def test_disabled_export_and_export_failure_do_not_prevent_close(wave, monkeypat
     cid = chats.start_chat(wave, "manager")["id"]
     source = wave.parent / "private.jsonl"
     source.touch()
-    env = {"WAVEDEV_WAVE": str(wave), "WAVEDEV_CHAT": cid}
+    env = {"WAVEDEV_WAVE": str(wave), "WAVEDEV_CHAT": cid,
+           "WAVEDEV_LAUNCH": store.read_json(wave / ".wavedev/local/handles.json")[cid]["launch"]}
     session = chats.read(wave, cid)["session"]
     chats.hook("fake", "chat.started", json.dumps({"session": session, "transcript_path": str(source)}), env)
     monkeypatch.setenv("WAVEDEV_TRANSCRIPTS", "false")

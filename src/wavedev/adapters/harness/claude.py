@@ -79,7 +79,11 @@ def translate(native: str, payload: dict, chat: Chat) -> list[dict]:
         case "SessionStart", _:
             name = "chat.started"
             data = {"session": payload["session_id"], "transcript_path": payload.get("transcript_path")}
-        case ("UserPromptSubmit", _) | ("PostToolUse", "AskUserQuestion"):
+        case "UserPromptSubmit", _:
+            name = "chat.prompt"
+            if isinstance(prompt := payload.get("prompt"), str):
+                data = {"prompt": prompt}
+        case "PostToolUse", "AskUserQuestion":
             name = "chat.prompt"
         case "Stop", _:
             name = "chat.idle"

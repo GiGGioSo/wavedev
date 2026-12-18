@@ -167,9 +167,37 @@ def _has_branch(root, branch):
     return not run(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", allowed=(0, 1)).returncode
 
 
-def ensure_worktree(wave, gid, isolation, cfg):
+def _start_ref(wave, gid, isolation, root):
     from . import guides
 
+    if isolation == "guide" and (deps := guides.lookup(wave, gid).depends_on):
+        dep = guides.load_state(wave, deps[0])["branch"]
+        if dep and _has_branch(root, dep):
+            return f"refs/heads/{dep}"
+    return "HEAD"
+
+
+def refresh_worktree(wave, gid, entry, cwd, initial):
+    """Fast-forward an untouched plan worktree to its current start ref."""
+    root = repo(wave)
+    ref = _start_ref(wave, gid, entry["isolation"], root)
+    target = run(root, "rev-parse", "--verify", ref).stdout.strip()
+    current = head(cwd)
+    if target == current:
+        return current, None
+    if current != initial:
+        return current, "skipped: worktree HEAD changed during planning"
+    if run(cwd, "status", "--porcelain", "--untracked-files=all").stdout:
+        return current, "skipped: worktree has uncommitted changes"
+    if run(cwd, "merge-base", "--is-ancestor", current, target, allowed=(0, 1)).returncode:
+        return current, "skipped: start ref cannot fast-forward the worktree"
+    result = run(cwd, "merge", "--ff-only", "--no-overwrite-ignore", target, allowed=(0, 1, 128))
+    if result.returncode:
+        return head(cwd), f"skipped: git merge --ff-only failed: {result.stderr.strip()}"
+    return target, None
+
+
+def ensure_worktree(wave, gid, isolation, cfg):
     if isolation == "none":
         return None, None
     if isolation not in ("wave", "guide"):
@@ -184,10 +212,7 @@ def ensure_worktree(wave, gid, isolation, cfg):
     elif _has_branch(root, branch):  # kept by an earlier `worktree remove`
         run(root, "worktree", "add", str(path), branch)
     else:
-        start = "HEAD"
-        if isolation == "guide" and (deps := guides.lookup(wave, gid).depends_on):
-            dep = guides.load_state(wave, deps[0])["branch"]
-            start = dep if dep and _has_branch(root, dep) else start
+        start = _start_ref(wave, gid, isolation, root)
         run(root, "worktree", "add", "-b", branch, str(path), start)
     if directory.is_relative_to(root) and directory != root:
         common = Path(run(root, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.rstrip("\n"))

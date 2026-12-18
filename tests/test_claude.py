@@ -94,6 +94,8 @@ def test_resume(chat, phase, permission):
 @pytest.mark.parametrize(("native", "payload", "name", "data"), [
     ("SessionStart", {"session_id": "s", "transcript_path": "/t"}, "chat.started", {"session": "s", "transcript_path": "/t"}),
     ("UserPromptSubmit", {}, "chat.prompt", {}),
+    ("UserPromptSubmit", {"prompt": "Please continue.\nThen report."},
+     "chat.prompt", {"prompt": "Please continue.\nThen report."}),
     ("Stop", {}, "chat.idle", {}),
     ("Stop", {"last_assistant_message": "answer"}, "chat.idle", {"last_message": "answer"}),
     ("Notification", {"notification_type": "permission_prompt", "message": "Allow?"}, "chat.waiting", {"kind": "permission", "question": "Allow?"}),
@@ -101,7 +103,7 @@ def test_resume(chat, phase, permission):
     ("PreToolUse", {"tool_name": "AskUserQuestion", "tool_input": {"questions": [
         {"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]}]}},
      "chat.waiting", {"kind": "form", "question": {"items": [{"q": "Which?", "options": ["A", "B"]}]}}),
-    ("PostToolUse", {"tool_name": "AskUserQuestion"}, "chat.prompt", {}),
+    ("PostToolUse", {"tool_name": "AskUserQuestion", "prompt": "Which?"}, "chat.prompt", {}),
     ("PreToolUse", {"tool_name": "ExitPlanMode", "tool_input": {"plan": "p"}}, "plan.proposed", {"plan": "p"}),
     ("PostToolUse", {"tool_name": "ExitPlanMode", "tool_input": {"plan": "p"}}, "plan.approved", {"plan": "p"}),
     *(("PostToolUse", {"tool_name": tool, "tool_input": {key: "a file"}}, "file.edited", {"paths": ["a file"]})

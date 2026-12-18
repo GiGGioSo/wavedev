@@ -184,15 +184,15 @@ def finish(wave, review_id, text):
         review.update(status="done", done=datetime.now(UTC).isoformat(), counts=counts, findings_version=version)
         store.write_json(_record_path(wave, review_id), review)
         events._record(wave, "review.done", None, review_id, {"guides": review["guides"], "counts": counts})
-        errors = {}
-        if review["route"] == "each":
-            for gid in review["guides"]:
-                if sections[gid]:
-                    try:
-                        chats._send_findings(wave, gid, review_id, sections, review_id)
-                    except (WavedevError, OSError) as exc:
-                        errors[gid] = str(exc)
-        return review | {"findings": str(path)} | ({"delivery_errors": errors} if errors else {})
+    errors = {}
+    if review["route"] == "each":
+        for gid in review["guides"]:
+            if sections[gid]:
+                try:
+                    chats._send_findings(wave, gid, review_id, sections, review_id)
+                except (WavedevError, OSError) as exc:
+                    errors[gid] = str(exc)
+    return review | {"findings": str(path)} | ({"delivery_errors": errors} if errors else {})
 
 
 def send(wave, target, review_id, caller):
@@ -202,4 +202,4 @@ def send(wave, target, review_id, caller):
             raise WavedevError(f"review {review_id} is not done")
         text = history._git(wave, "cat-file", "blob", f"{review['findings_version']}:findings/{review_id}.md").stdout
         sections, _ = _sections(text, review["guides"])
-        return chats._send_findings(wave, target, review_id, sections, caller)
+    return chats._send_findings(wave, target, review_id, sections, caller)

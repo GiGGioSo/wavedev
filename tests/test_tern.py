@@ -74,6 +74,15 @@ def test_layout(session, tmp_path):
     assert all(tern.alive(handle) for handle in handles)
 
 
+def test_capture_includes_surface_text(session, tmp_path):
+    script = r'''stty -echo
+printf '\033_tsp;o;{"id":"test","mode":"flow"}\033\\'
+printf '\033_tsp;f;{"sf":"test","s":1,"ops":[["add","main","test",null,{"id":"main","k":"el","p":{"tag":"p","text":"Surface-only output"}}]]}\033\\'
+exec cat >/dev/null'''
+    pane = tern.open(session, "01-a", "surface", ["sh", "-c", script], tmp_path)
+    _screen(pane, "Surface-only output")
+
+
 def test_tern_blocks(session, tmp_path):
     script = '''printf '%s\\n' "$TERN_PANE" "$TERN_PANE_SOCKET" "$WAVEDEV_TERN_BLOCK" > identity
 stty -echo; echo ready

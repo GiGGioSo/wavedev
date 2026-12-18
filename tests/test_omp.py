@@ -83,11 +83,12 @@ def test_missing_session(chat):
      {"session": "sid", "transcript_path": "/tmp/s.jsonl"}),
     ("session_switch", {"previous_session": "plan", "session": "impl", "transcript_path": "/tmp/i.jsonl"},
      "chat.session_switched", {"previous_session": "plan", "session": "impl", "transcript_path": "/tmp/i.jsonl"}),
-    ("agent_start", {}, "chat.prompt", {}), ("agent_end", {"last_message": "OK"}, "chat.idle", {"last_message": "OK"}),
+    ("agent_end", {"last_message": "OK"}, "chat.idle", {"last_message": "OK"}),
     ("tool_execution_start", {"toolName": "ask", "html": "<form>Color?</form>"}, "chat.waiting",
      {"kind": "form", "question": "<form>Color?</form>"}),
-    ("tool_execution_end", {"toolName": "ask"}, "chat.prompt", {}),
+    ("tool_execution_end", {"toolName": "ask", "text": "Which?"}, "chat.prompt", {}),
     ("tool_approval_requested", {"question": "Allow?"}, "chat.waiting", {"kind": "permission", "question": "Allow?"}),
+    ("tool_approval_resolved", {"text": "Allow?"}, "chat.prompt", {}),
     ("plan_review_requested", {"planContent": "the plan"}, "plan.proposed", {"plan": "the plan"}),
     *(("plan_review_resolved", {"choice": c, "planContent": "the plan"}, "plan.approved", {"plan": "the plan"})
       for c in ("execute", "compact", "keep")),
@@ -99,6 +100,12 @@ def test_missing_session(chat):
 ])
 def test_translate(chat, native, payload, name, data):
     assert omp.translate(native, payload, chat) == ([{"name": name, "data": data}] if name else [])
+
+
+def test_input_submit_and_agent_start_produce_one_prompt(chat):
+    text = "Please continue.\nThen report."
+    events = omp.translate("input", {"text": text}, chat) + omp.translate("agent_start", {}, chat)
+    assert events == [{"name": "chat.prompt", "data": {"prompt": text}}]
 
 
 def test_own_session_transcript(chat, monkeypatch):

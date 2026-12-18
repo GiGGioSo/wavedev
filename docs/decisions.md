@@ -34,6 +34,7 @@ wavedev is a bet on **generality, extensibility, and extreme user adaptation** o
 ## Lifecycle
 
 - A guide's lifecycle is **observed, not driven**. Hooks report progress. The worker explicitly signals completion.
+- A chat's current launch owns its session and transcript. A resume need not keep the same native session ID, and a delayed hook from an older launch must not make `ask` or transcript export use stale state.
 - wavedev moves chats forward only at the user's request. For example: “When 02 finishes, review 01 and 02 together and send each worker its findings.”
   - The manager can turn a request into a **one-shot trigger** stored in the wave (`wavedev when 02 done -- …`). Triggers are active immediately. The user can list or cancel them.
   - Agent tools can register only wavedev commands (`run`). Shell triggers (`sh`) run unattended outside the harness sandbox, so only a human should register them with `wavedev when … --sh` outside a managed chat.
@@ -53,12 +54,13 @@ wavedev is a bet on **generality, extensibility, and extreme user adaptation** o
   - routing findings
   - writing commit messages when asked
   - carrying out short sequences the user describes
-- **Workers and reviewers**: one chat per guide or review. The user talks to each one directly.
+- **Workers and reviewers**: normally one chat per guide or review. The user talks to each one directly. Native plan approval keeps the worker running unless its impl launch settings or handoff includes require a relaunch. Explicit `impl` leaves the harness's plan UI by relaunching. A harness switch or a legacy plan chat moving from the project checkout to an isolated worktree starts a fresh impl chat, with a link to the captured plan when available; resuming could otherwise bring it back to the wrong folder.
 - Worker questions reach the planner by **pull**. At the user's request, the planner checks the worker's guide, status and current question. Harness adapters provide structured questions and options where possible. If there is no recorded question, wavedev asks the frontend for the worker's screen.
 - The planner's instructions require it to draft an answer and get the user's approval before sending it. This is a rule for the planner, not an approval dialog in `send`.
   - For an open question form (`question.kind == "form"`), `send` dismisses the form and sends all answers as one message. Profiles can disable forms with `question_forms = false`. They are on by default.
   - `send` refuses other waiting prompts, including plans and permissions. Typing into a plan review can approve it accidentally. Use `impl` for an approved plan or handle the prompt in the worker's terminal.
-- A guide edit can leave its worker behind. wavedev flags the mismatch but sends the diff and reason only on request.
+  - Sends are serialized per chat and wait for the current launch to start. An ordinary live send needs evidence of submission, not just a successful paste or a status change. A best-effort attempt to a busy harness without immediate submit support, or resuming a closed chat with a launch prompt, is recorded as unconfirmed.
+- A guide edit can leave its worker behind. wavedev flags the mismatch but sends the diff and reason only on request, optionally with a note in the same message.
 
 ## Completion ("done")
 
@@ -100,12 +102,12 @@ wavedev is a bet on **generality, extensibility, and extreme user adaptation** o
 ## Git
 
 - Isolation is `none` (the default), `wave` (one worktree per wave), or `guide` (one worktree and branch per guide).
-- Isolation is configurable per wave and per guide. The user, planner or manager can change it until implementation starts. After that it is fixed.
+- Isolation is configurable per wave and per guide, but fixed for a guide at `start`. Planning takes place in the same worktree as implementation; planning remains read-only. `set` refuses a wave profile change while the guide's worktree exists.
 - Do not assume guides must run in parallel or in sequence. Some projects allow only one live environment at a time.
 - Wave and guide worktrees use branches named `wavedev/<wave>/wave` and `wavedev/<wave>/<id>`. The extra `/wave` lets both modes coexist: git cannot store a `wavedev/<wave>` branch alongside `wavedev/<wave>/<id>`.
   - The default worktree directory is `<repo>/.wavedev-worktrees/<wave>/<id>` (or `…/<wave>/wave`). It is configurable. When the worktree directory is inside the repo, wavedev excludes it through the repo's `.git/info/exclude`.
   - The user or manager merges back with plain git. Nothing merges or disappears automatically. `wavedev worktree remove` keeps the branch unless explicitly asked to delete it.
-- The base commit is taken when implementation starts: at plan approval, or at start when there is no plan step. This is the same moment isolation becomes fixed.
+- The base commit is taken when implementation starts: at plan approval, or at start when there is no plan step. If the start ref moved while planning, refresh only by fast-forwarding a clean, unadvanced worktree; otherwise the approval event explains why it stayed put.
 - Commits:
   - The implementer commits its own work, following configurable `commit.rules`.
   - wavedev records the base and head. At `done`, it claims commits in that range that no guide has claimed yet.
@@ -133,7 +135,7 @@ wavedev is a bet on **generality, extensibility, and extreme user adaptation** o
   - For a split, give the new guides the next free numbers and record `split_from`.
   - A merge keeps one guide and marks the others as dropped, with `merged_into`.
 - A dropped guide stays in place, marked `status: dropped` with its reason in front matter. Every wavedev action respects that: `start` refuses to start it, triggers and reviews skip it, and status views hide it unless asked.
-- `depends_on` is optional. Status shows the dependencies. Under `guide` isolation, a new branch starts from the first dependency's branch if available. Dependencies never schedule work.
+- `depends_on` is optional. Status shows the dependencies. Under `guide` isolation, a new branch starts from the first dependency's branch if available at guide start, or the project `HEAD` otherwise. Dependencies never schedule work.
 
 ## Reviews
 
