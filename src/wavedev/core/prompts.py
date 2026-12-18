@@ -37,6 +37,12 @@ def render(wave, name, cfg, chat_settings, variables) -> str:
     return Template("\n\n".join(parts)).safe_substitute(variables)
 
 
+def has_handoff_candidates(cfg, plan_settings, impl_settings) -> bool:
+    """Compare references without reading files before approval is recorded."""
+    includes = config.role_prompt(cfg, "impl", impl_settings)["include"]
+    return bool(includes) and bool(set(includes).difference(config.role_prompt(cfg, "plan", plan_settings)["include"]))
+
+
 def handoff_includes(wave, cfg, plan_settings, impl_settings) -> list[str]:
     """Return only include texts newly introduced by the impl role or chat."""
     includes = config.role_prompt(cfg, "impl", impl_settings)["include"]

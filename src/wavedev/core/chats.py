@@ -1085,7 +1085,7 @@ def hook(harness: str, native: str, stdin_text: str, env: Mapping) -> None:
                     respawn = (chat.cwd != git.workdir(wave, entry, cfg) or chat.profile != impl_profile
                                or record["model"] != impl_settings["model"]
                                or record["harness"] != impl_settings["harness"]
-                               or bool(prompts.handoff_includes(wave, cfg, chat.settings, impl_settings)))
+                               or prompts.has_handoff_candidates(cfg, chat.settings, impl_settings))
                     chat.phase = "impl"
                 events._record(wave, event["name"], record["guide"], cid, event["data"], impl_entry=entry, hook=True)
                 if respawn and entry:

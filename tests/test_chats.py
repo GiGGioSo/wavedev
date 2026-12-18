@@ -131,29 +131,43 @@ prompt = "role impl template"
     assert "shared rule" not in script and "impl template" not in script
 
 
-@pytest.mark.parametrize("already_in_plan", [False, True])
-def test_native_approval_resumes_only_for_missing_impl_includes(wave, detached_respawns, already_in_plan):
+@pytest.mark.parametrize("plan_include", [None, "impl rule", "@shared.md"])
+def test_native_approval_resumes_only_for_missing_impl_includes(wave, detached_respawns, plan_include):
     (wave / "01_feature.md").touch()
+    (wave / "shared.md").write_text("impl rule")
     with (wave / ".wavedev/config.toml").open("a") as out:
         out.write(f"""
 [role_overrides.impl]
 include = ["impl rule"]
 [role_overrides.plan]
-include = {json.dumps(["impl rule"] if already_in_plan else [])}
+include = {json.dumps([plan_include] if plan_include else [])}
 """)
     cid, = chats.start_guides(wave, ["1"], by=None)
     native(wave, cid, "plan.approved", {"plan": "approved"})
     assert guides.load_state(wave, "01")["phase"] == "impl"
     script = wave / f".wavedev/local/run/{cid}.sh"
-    if already_in_plan:
-        assert detached_respawns == []
-        assert f"start {cid} --prompt" in script.read_text()
-    else:
-        assert detached_respawns == [cid]
+    assert detached_respawns == ([] if plan_include == "impl rule" else [cid])
+    if detached_respawns:
         native(wave, cid, "respawn", {})
-        text = script.read_text()
+    text = script.read_text()
+    if plan_include:
+        assert f"start {cid} --prompt" in text
+    else:
         assert f"resume {cid} --prompt" in text
         assert "Plan approved. Implement it.\n\nimpl rule" in text
+
+
+def test_native_approval_is_recorded_before_reading_impl_include(wave, detached_respawns):
+    (wave / "01_feature.md").touch()
+    with (wave / ".wavedev/config.toml").open("a") as out:
+        out.write('\n[role_overrides.impl]\ninclude = ["@missing.md"]\n')
+    cid, = chats.start_guides(wave, ["1"], by=None)
+
+    native(wave, cid, "plan.approved", {"plan": "approved"})
+
+    assert guides.load_state(wave, "01")["phase"] == "impl"
+    assert (wave / ".wavedev/plans/01.md").read_text() == "approved"
+    assert detached_respawns == [cid]
 
 
 def test_open_adopted_planner_only_reuses_own_live_pane(wave, monkeypatch):
