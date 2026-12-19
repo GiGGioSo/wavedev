@@ -177,6 +177,7 @@ jobs:
             url "{url}"
             sha256 "{sha}"
             license "Apache-2.0"
+            version_scheme 1
 
             depends_on "python@3.13"
 

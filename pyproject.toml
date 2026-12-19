@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "wavedev"
-version = "1.3.0"
+version = "0.4.0"
 description = "File-based CLI for parallel AI coding agent chats around one shared plan"
 readme = "README.md"
 license = "Apache-2.0"
@@ -14,7 +14,7 @@ requires-python = ">=3.11"
 dependencies = ["PyYAML"]
 keywords = ["ai", "agents", "coding-agents", "claude", "codex", "tmux", "orchestrator", "cli"]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",

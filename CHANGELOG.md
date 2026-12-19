@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.0] - 2026-12-19
+
+wavedev is now in beta and versioned `0.x`; this release follows 1.3.0. Releases 1.0.0–1.3.0 were published before the renumbering and are yanked from PyPI. If you installed 1.x, reinstall once: `uv tool install --force wavedev`, `pipx install --force wavedev`, or `brew update && brew upgrade wavedev`.
 
 ### Added
 

@@ -1,6 +1,6 @@
 # Roadmap
 
-wavedev v1.x is released. These are the next planned milestones. Milestone IDs continue from the v1.0 work and are never reused.
+wavedev is in beta (`0.x`). These are the next planned milestones. Milestone IDs continue from earlier milestones and are never reused.
 
 **Direction:** Keep `core/` tiny, daemonless, file-based, and workflow-agnostic. Expand wavedev outward through opt-in primitives and the three adapter contracts — harnesses, frontends (including a standalone GUI), and daemonless `events.jsonl`-cursor extensions — so users start with direct parallel chats and progressively adapt or automate as far as they choose without turning the core into a monolithic platform.
 

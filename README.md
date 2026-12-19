@@ -2,6 +2,8 @@
 
 **Run parallel, long-lived coding agent chats around one shared plan — and stay the one they talk to.** · [wavedev.art](https://wavedev.art/)
 
+> **Beta (`0.x`).** wavedev works day to day but is still changing quickly: minor releases may change commands, config and adapter contracts. Existing waves keep working across upgrades.
+
 A **wave** is a shared plan for a piece of work. You shape it with a planner chat and divide it into numbered Markdown files called **guides**. Each guide gets its own worker chat. You can follow one worker closely while the others work in parallel.
 
 wavedev coordinates **between chats**. Inside each chat, your coding agent keeps its own tools, instructions and subagents.
