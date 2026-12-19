@@ -195,6 +195,6 @@ wavedev is an independent project, not affiliated with or endorsed by Anthropic 
 
 [Profiles](https://github.com/GiGGioSo/wavedev/blob/main/src/wavedev/data/docs/profiles.md) · [Git and worktrees](https://github.com/GiGGioSo/wavedev/blob/main/src/wavedev/data/docs/git.md) · [Design](https://github.com/GiGGioSo/wavedev/blob/main/docs/design.md) · [Decisions](https://github.com/GiGGioSo/wavedev/blob/main/docs/decisions.md) · [Roadmap](https://github.com/GiGGioSo/wavedev/blob/main/ROADMAP.md) · [Contributing](https://github.com/GiGGioSo/wavedev/blob/main/CONTRIBUTING.md) · [CI](https://github.com/GiGGioSo/wavedev/actions/workflows/ci.yml) · [Apache-2.0](https://github.com/GiGGioSo/wavedev/blob/main/LICENSE)
 
-Copyright 2026 Gioele Pettarini. Licensed under the [Apache License 2.0](https://github.com/GiGGioSo/wavedev/blob/main/LICENSE).
+Copyright The wavedev Authors. Licensed under the [Apache License 2.0](https://github.com/GiGGioSo/wavedev/blob/main/LICENSE).
 
 *Cover after Kazimir Malevich’s costume designs for Victory Over the Sun (1913): Old-timer and Athlete of the Future. The originals are in the public domain; the wavedev mark is drawn from the latter. [Artwork sources and rights](https://github.com/GiGGioSo/wavedev/blob/main/docs/artwork.md).*

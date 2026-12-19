@@ -13,7 +13,7 @@ wavedev is now in beta and versioned `0.x`; this release follows 1.3.0. Releases
 ### Changed
 
 - The project homepage on PyPI and Homebrew is now [wavedev.art](https://wavedev.art/), and the package summary reads “File-based CLI for parallel AI coding agent chats around one shared plan”.
-- The README documents what data leaves your machine (only through the agent CLIs and handlers you configure) and that transcripts are not git-ignored by default; copyright is attributed to Gioele Pettarini.
+- The README documents what data leaves your machine (only through the agent CLIs and handlers you configure) and that transcripts are not git-ignored by default.
 - The README cover now loads from a fixed commit URL, so published READMEs keep their image; its sources and rights are recorded in `docs/artwork.md`.
 - Sends to live chats are confirmed: wavedev waits for a restarted chat to be ready, dismisses only question forms, sends one message at a time per chat, presses Enter again if needed, and records `*.sent` only once the harness accepts the text. Claude/Codex sends to a busy chat are recorded with `confirmed: false`.
 - Guide workers plan and implement in the same worktree; it is created when the guide starts, not at approval. A clean worktree fast-forwards to its start branch on approval. Plan chats started in the main checkout before this release get a fresh impl chat in the worktree.

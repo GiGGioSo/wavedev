@@ -9,7 +9,6 @@ description = "File-based CLI for parallel AI coding agent chats around one shar
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-authors = [{ name = "Gioele Pettarini", email = "gioele.pettarini@gmail.com" }]
 requires-python = ">=3.11"
 dependencies = ["PyYAML"]
 keywords = ["ai", "agents", "coding-agents", "claude", "codex", "tmux", "orchestrator", "cli"]
