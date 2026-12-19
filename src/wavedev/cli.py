@@ -316,7 +316,6 @@ def _build_parser() -> tuple[argparse.ArgumentParser, frozenset[str]]:
 
     def command(name, help, **kwargs):
         public.add(name)
-        public.update(kwargs.get("aliases", ()))
         return commands.add_parser(name, parents=[common], help=help, **kwargs)
 
     command("status", "show wave and guide state").add_argument("--all", action="store_true")

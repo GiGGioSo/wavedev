@@ -30,17 +30,6 @@ def _last_seq(path):
     return previous["seq"] if previous is not None else 0
 
 
-def _seed_manager_cursor(wave, directory, previous_seq):
-    try:
-        manager = store.read_json(directory / "wave.json")["manager"]
-        if manager:
-            local = store.read_json(directory / "local/handles.json", {}).get(manager, {})
-            if local.get("notified_seq") is None:
-                set_handle(wave, manager, notified_seq=previous_seq)
-    except Exception as exc:
-        _notice_error(wave, f"cannot initialize event cursor: {exc}")
-
-
 def set_handle(wave, chat, **updates):
     """Caller holds the wave lock; a SessionStart may precede handle discovery."""
     path = store.wavedev_dir(wave) / "local/handles.json"
@@ -188,8 +177,7 @@ def _record(wave, name, guide, chat, data, *, impl_entry=None, hook=False):
     """Append and apply together; caller holds the wave lock."""
     from . import triggers
 
-    directory = store.wavedev_dir(wave)
-    path = directory / "events.jsonl"
+    path = store.wavedev_dir(wave) / "events.jsonl"
     previous_seq = _last_seq(path)
     data = {} if data is None else data
     # Harness paths and submit text are not part of the shareable log.
@@ -200,7 +188,6 @@ def _record(wave, name, guide, chat, data, *, impl_entry=None, hook=False):
              "guide": guide, "chat": chat, "data": shared}
     store.append_jsonl(path, event)
     _apply(wave, name, guide, chat, data, event["ts"], event["seq"], impl_entry, hook=hook)
-    _seed_manager_cursor(wave, directory, previous_seq)
     matching = triggers.collect(wave, event)
     store.after_unlock(lambda: _dispatch(wave, event, matching))
     return event
@@ -252,11 +239,11 @@ def _notice_text(wave, event):
     return f"[wavedev] {name} {detail or ''}".rstrip()
 
 
-def _wake_manager(wave):
+def _wake_manager(wave, wake_seq):
     from . import runner
 
     try:
-        runner.wake_manager_notices(wave)
+        runner.wake_manager_notices(wave, wake_seq)
     except Exception as exc:
         _notice_error(wave, f"cannot start delivery: {exc}")
 
@@ -275,7 +262,7 @@ def _notify(wave, event, cfg):
         if manager and cfg["notify"]["manager"] and (
             (matched and _manager_notice_content(event, manager)) or (ready_event and event["chat"] == manager)
         ):
-            _wake_manager(wave)
+            _wake_manager(wave, event["seq"])
         if matched:
             frontend = chats.load_adapter("frontend", cfg["frontend"], cfg, wave)
             if "status" in frontend.CAPS:
@@ -285,7 +272,7 @@ def _notify(wave, event, cfg):
         local_error(wave, f"notice: {exc}")
 
 
-def drain_manager_notices(wave):
+def drain_manager_notices(wave, wake_seq):
     from . import chats
 
     directory = store.wavedev_dir(wave)
@@ -304,9 +291,14 @@ def drain_manager_notices(wave):
                 cfg = config.resolve(wave)
                 local = chats._local(wave, manager)
                 pane, cursor = local.get("handle"), local.get("notified_seq")
-                if (store.read_json(metadata)["manager"] != manager or not cfg["notify"]["manager"]
-                        or cursor is None or not pane or not local.get("launch")
-                        or local.get("starting") or local.get("respawn")):
+                if store.read_json(metadata)["manager"] != manager or not cfg["notify"]["manager"]:
+                    send_lock.close()
+                    return
+                if cursor is None:
+                    # Include the waking event, but do not replay history from before it.
+                    cursor = wake_seq - 1
+                    set_handle(wave, manager, notified_seq=cursor)
+                if not pane or not local.get("launch") or local.get("starting") or local.get("respawn"):
                     send_lock.close()
                     return
                 tail = _last_seq(path)
@@ -348,8 +340,9 @@ def drain_manager_notices(wave):
                 set_handle(wave, manager, notified_seq=tail)
                 if uncertain:
                     send_lock.close()
-                    if _last_seq(path) > tail:
-                        store.after_unlock(lambda: _wake_manager(wave))
+                    latest = _last_seq(path)
+                    if latest > tail:
+                        store.after_unlock(lambda seq=latest: _wake_manager(wave, seq))
                     return
 
 

@@ -205,11 +205,6 @@ def call(wave: Path, name: str, args: dict, caller: str | None) -> str:
                 if text is not None or guide_update:
                     raise WavedevError("findings cannot be combined with text or guide_update=true")
                 return reviews.send(wave, args["target"], args["findings"], caller)
-            if revise_plan:
-                if guide_update:
-                    raise WavedevError("guide_update=true cannot be combined with revise_plan=true")
-                if not text or not text.strip():
-                    raise WavedevError("plan revision requires non-empty feedback text")
             return chats.send(wave, args["target"], text, caller, guide_update=guide_update, revise_plan=revise_plan)
         case "record_change":
             question = None

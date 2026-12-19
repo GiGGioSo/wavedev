@@ -337,8 +337,7 @@ def _start(wave, role, gid, by=None, adopted=None, *, if_missing=False):
         if not guide:
             info[role] = cid
             if role == "manager":
-                previous = store.last_jsonl(store.wavedev_dir(wave) / "events.jsonl")
-                events.set_handle(wave, cid, notified_seq=previous["seq"] if previous else 0)
+                events.set_handle(wave, cid, notified_seq=events._last_seq(wave_path.with_name("events.jsonl")))
             store.write_json(wave_path, info)
         if start_guide:
             data = {"phase": role, "chat": cid, "by": by}

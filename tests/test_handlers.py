@@ -152,9 +152,9 @@ def test_manager_notice_never_interacts_with_waiting_plan_or_permission(
     configure("trigger.*", enabled=False)
     cursor = chats._local(wave, cid)["notified_seq"]
     chats.hook("fake", hook, json.dumps(payload), env)
-    _trigger_burst(wave, 7)
+    first, _ = _trigger_burst(wave, 7)
     configure("trigger.*")
-    events.drain_manager_notices(wave)
+    events.drain_manager_notices(wave, first["seq"])
     pane = fake_frontend()["panes"][chats.handle(wave, cid)]
     assert pane["typed"] == pane["keys"] == []
     assert chats._local(wave, cid)["notified_seq"] == cursor
@@ -167,7 +167,7 @@ def test_manager_advances_uncertain_batch_without_repasting(wave, notice_manager
     _ignore_enter(wave, cid, 3)
     first, last = _trigger_burst(wave, 8)
     configure("trigger.*")
-    events.drain_manager_notices(wave)
+    events.drain_manager_notices(wave, first["seq"])
     pane = fake_frontend()["panes"][chats.handle(wave, cid)]
     assert pane["typed"] == ["[wavedev] trigger.fired 8\n[wavedev] trigger.failed 8"]
     assert pane.get("submitted", []) == [] and pane["keys"] == ["Enter"] * 3
@@ -183,14 +183,14 @@ def test_manager_advances_uncertain_batch_without_repasting(wave, notice_manager
 def test_manager_rescans_when_wakes_arrive_while_send_is_locked(wave, notice_manager, fake_frontend):
     cid, _, configure = notice_manager
     configure("trigger.*", enabled=False)
-    events.emit(wave, "trigger.fired", "01", data={"id": 9})
+    first = events.emit(wave, "trigger.fired", "01", data={"id": 9})
     frontend = chats._frontend(wave, config.resolve(wave), chats._local(wave, cid))
     with frontend.state() as data:
         data["panes"][chats.handle(wave, cid)]["after_submit"] = [
             ("trigger.failed", {"id": 9}), ("chat.idle", {}),
         ]
     configure("trigger.*", "chat.id*", "chat.pr*")
-    events.drain_manager_notices(wave)
+    events.drain_manager_notices(wave, first["seq"])
     pane = fake_frontend()["panes"][chats.handle(wave, cid)]
     assert pane["typed"] == pane["submitted"] == ["[wavedev] trigger.fired 9", "[wavedev] trigger.failed 9"]
     assert pane["keys"] == ["Enter", "Enter"]
@@ -208,6 +208,9 @@ def test_manager_upgrade_delivers_first_new_event_without_replay(wave, notice_ma
         del handles[cid]["notified_seq"]
         store.write_json(path, handles)
 
+    # Events recorded with notifications disabled must not initialize a missing cursor.
+    _trigger_burst(wave, 99)
+    assert "notified_seq" not in chats._local(wave, cid)
     configure("trigger.*", prompt_handler=True)
     new = events.emit(wave, "trigger.fired", "01", data={"id": 11})
     assert _prompt(prompt_fifo)["chat"] == cid
@@ -221,8 +224,8 @@ def test_disabling_manager_notices_leaves_frontend_status_enabled(wave, notice_m
     cid, _, configure = notice_manager
     configure("trigger.*", enabled=False)
     cursor = chats._local(wave, cid)["notified_seq"]
-    _trigger_burst(wave, 12)
-    events.drain_manager_notices(wave)
+    first, _ = _trigger_burst(wave, 12)
+    events.drain_manager_notices(wave, first["seq"])
     data = fake_frontend()
     assert data["status"][-2:] == ["[wavedev] trigger.fired 12", "[wavedev] trigger.failed 12"]
     assert data["panes"][chats.handle(wave, cid)]["typed"] == []

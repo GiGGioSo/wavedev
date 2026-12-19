@@ -333,7 +333,7 @@ def test_explicit_revision_delivers_feedback_without_approving(wave, fake_fronte
 @pytest.mark.parametrize(("tail", "error"), [
     (["note", "--revise-plan", "feedback"], "--revise-plan takes its own feedback"),
     (["--revise-plan", "feedback", "note"], "--revise-plan takes its own feedback"),
-    (["--revise-plan", " \t"], "plan revision requires non-empty feedback text"),
+    (["--revise-plan", " \t"], "plan revision requires non-empty text without a guide update"),
 ])
 def test_cli_rejects_invalid_revision_feedback(wave, capsys, tail, error):
     assert cli.main(["--wave", str(wave), "send", "missing", *tail]) == 1
@@ -341,10 +341,10 @@ def test_cli_rejects_invalid_revision_feedback(wave, capsys, tail, error):
 
 
 @pytest.mark.parametrize(("options", "error"), [
-    ({}, "plan revision requires non-empty feedback text"),
-    ({"text": " \n\t"}, "plan revision requires non-empty feedback text"),
+    ({}, "plan revision requires non-empty text without a guide update"),
+    ({"text": " \n\t"}, "plan revision requires non-empty text without a guide update"),
     ({"text": "change this", "findings": "R1"}, "findings cannot be combined with revise_plan=true"),
-    ({"text": "change this", "guide_update": True}, "guide_update=true cannot be combined with revise_plan=true"),
+    ({"text": "change this", "guide_update": True}, "plan revision requires non-empty text without a guide update"),
 ])
 def test_revision_tool_validates_feedback_before_target_lookup(wave, options, error):
     with pytest.raises(WavedevError, match=error):
