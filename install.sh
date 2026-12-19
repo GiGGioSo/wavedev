@@ -21,7 +21,7 @@ main() {
         exit 2
     fi
 
-    version="${WAVEDEV_VERSION:-0.4.0}"
+    version="${WAVEDEV_VERSION:-0.4.1}"
     spec="${WAVEDEV_SRC:-wavedev==$version}"
     local_bin="$HOME/.local/bin"
 

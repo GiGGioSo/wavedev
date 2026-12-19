@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1] - 2026-12-19
+
+### Changed
+
+- The README carries a names-free copyright notice, `Copyright The wavedev Authors`, and the package metadata no longer lists a personal author.
+- The release workflow computes the version, core + CLI line count, prompt template count and built-in adapters shown on [wavedev.art](https://wavedev.art/) from the released code.
+
 ## [0.4.0] - 2026-12-19
 
 wavedev is now in beta and versioned `0.x`; this release follows 1.3.0. Releases 1.0.0–1.3.0 were published before the renumbering and are yanked from PyPI. If you installed 1.x, reinstall once: `uv tool install --force wavedev`, `pipx install --force wavedev`, or `brew update && brew upgrade wavedev`.
