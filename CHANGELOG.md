@@ -2,11 +2,32 @@
 
 ## [Unreleased]
 
+### Added
+
+- Role-level prompts: `[role_overrides.<role>]` accepts `include` and `prompt` in any config layer, profile or guide front matter. Role includes come before chat includes, and a chat `prompt` wins over a role `prompt`. When a plan is approved, the worker also gets the impl includes that weren't in its plan prompt.
+- `wavedev send <chat> --revise-plan TEXT` (tool: `revise_plan`) sends feedback to a pending plan through omp's native refine path. The plan stays unapproved. Other harnesses refuse it.
+- `wavedev send <chat> TEXT --guide-update` delivers a guide update and a note as one message.
+
 ### Changed
 
 - The project homepage on PyPI and Homebrew is now [wavedev.art](https://wavedev.art/), and the package summary reads “File-based CLI for parallel AI coding agent chats around one shared plan”.
 - The README documents what data leaves your machine (only through the agent CLIs and handlers you configure) and that transcripts are not git-ignored by default; copyright is attributed to Gioele Pettarini.
 - The README cover now loads from a fixed commit URL, so published READMEs keep their image; its sources and rights are recorded in `docs/artwork.md`.
+- Sends to live chats are confirmed: wavedev waits for a restarted chat to be ready, dismisses only question forms, sends one message at a time per chat, presses Enter again if needed, and records `*.sent` only once the harness accepts the text. Claude/Codex sends to a busy chat are recorded with `confirmed: false`.
+- Guide workers plan and implement in the same worktree; it is created when the guide starts, not at approval. A clean worktree fast-forwards to its start branch on approval. Plan chats started in the main checkout before this release get a fresh impl chat in the worktree.
+- Manager notices are read from the event log in order and delivered as one confirmed message. They wait while the manager is busy or answering a question, and they are no longer lost when several arrive at once.
+- A plain `prune` closes only workers of done guides and finished reviewers. `status` lists finished reviews whose chats are still open.
+- `guide.done` and `review.done` notices and results include the report or findings path, and `done` lists the commits it auto-claimed.
+- Guide updates are refused until every unsent change has a reason. A `record_change` that resolves several changes returns all of them.
+- `when` rejects a command passed as one string (e.g. `["review 04 05"]`) when the trigger is created, and suggests the split form.
+- The `record_change` kinds are listed in the tool schema and `--help`.
+- Planner and manager prompts: every send, including plan revision, needs user approval; check `status` after `trigger.fired`; if wavedev tools disappear, ask for `wavedev reopen`.
+
+### Fixed
+
+- After an omp restart that opens a new session, `ask` and transcript export follow the new session instead of the plan-phase one.
+- `peek` and `question` show omp's screen in Tern instead of a blank capture.
+- Pruning a chat whose pane is already gone records its exit, so it no longer shows as open.
 
 ## [1.3.0] - 2026-12-15
 
