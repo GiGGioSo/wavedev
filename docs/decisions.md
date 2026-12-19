@@ -16,7 +16,7 @@ wavedev is a bet on **generality, extensibility, and extreme user adaptation** o
 ## Architecture
 
 - **Core** owns the wave and guide model, lifecycle, event bus, git operations and state store. It works through adapter interfaces rather than depending on specific harnesses or frontends.
-- **Small footprint as a product goal:** keep the codebase compact (~3.7k LOC, single `PyYAML` runtime dependency, single-file ~50–220 LOC adapters) so users and their agents can read, customize, or write new adapters in one session.
+- **Small footprint as a product goal:** keep the codebase compact (single `PyYAML` runtime dependency, single-file ~50–220 LOC adapters) so users and their agents can read, customize, or write new adapters in one session.
 - **Adapters** are Python modules. Built-in and user adapters follow the same contracts so users can add integrations without changing the core.
   - Harness adapters connect wavedev to coding agents: `claude`, `codex` and `omp`.
   - Frontend adapters host interactive chats: `tmux`, `tern` and `none`.

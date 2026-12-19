@@ -12,6 +12,7 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
       tag: ${{ steps.release.outputs.tag }}
+      facts: ${{ steps.release.outputs.facts }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -25,6 +26,7 @@ jobs:
         id: release
         shell: python
         run: |
+          import json
           import os
           import re
           import tomllib
@@ -44,9 +46,31 @@ jobs:
           notes = re.split(r"^## ", changelog[heading.end():], maxsplit=1, flags=re.MULTILINE)[0].strip()
           Path("dist").mkdir(exist_ok=True)
           Path("dist/release-notes.md").write_text(notes)
+
+          # Product facts the wavedev.art site shows; update-site rewrites its data-fact elements.
+          code = [*Path("src/wavedev/core").glob("*.py"), Path("src/wavedev/cli.py")]
+          loc = sum(1 for path in code for line in path.read_text().splitlines() if line.strip() and not line.lstrip().startswith("#"))
+          prompts = len(list(Path("src/wavedev/data/prompts").glob("*.md")))
+          words = "zero one two three four five six seven eight nine ten eleven twelve".split()
+          defaults = tomllib.loads(Path("src/wavedev/data/defaults.toml").read_text())
+
+          def adapters(kind, default):
+              names = (path.stem for path in Path("src/wavedev/adapters", kind).glob("*.py") if path.stem != "__init__")
+              ordered = sorted(names, key=lambda name: (name != default, name == "none", name))
+              return ", ".join(f"<code>{name}</code>" for name in ordered)
+
+          facts = {
+              "version": f"v{version}",
+              "loc": f"{loc / 1000:.1f}k",
+              "prompts": words[prompts] if prompts < len(words) else str(prompts),
+              "harnesses": adapters("harness", defaults["chats"]["default"]["harness"]),
+              "frontends": adapters("frontend", defaults["frontend"]),
+          }
+          print(json.dumps(facts, indent=2))
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               print(f"version={version}", file=output)
               print(f"tag={tag}", file=output)
+              print(f"facts={json.dumps(facts)}", file=output)
       - run: uv lock --check
       - run: sh -n install.sh
       - run: uv run ruff check .
@@ -222,10 +246,11 @@ jobs:
     env:
       SITE_DEPLOY_KEY: ${{ secrets.SITE_DEPLOY_KEY }}
       VERSION: ${{ needs.verify.outputs.version }}
+      FACTS: ${{ needs.verify.outputs.facts }}
     steps:
       - if: env.SITE_DEPLOY_KEY == ''
-        run: echo 'SITE_DEPLOY_KEY is not set; skipping the wavedev.art version update.'
-      - name: Update the version on wavedev.art
+        run: echo 'SITE_DEPLOY_KEY is not set; skipping the wavedev.art update.'
+      - name: Update release facts on wavedev.art
         if: env.SITE_DEPLOY_KEY != ''
         run: |
           key="$RUNNER_TEMP/site_key"
@@ -234,8 +259,21 @@ jobs:
           export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
           git clone --depth 1 git@github.com:GiGGioSo/wavedev-art.git wavedev-art
           cd wavedev-art
-          sed -i -E "s|(<span data-version>)v[^<]*(</span>)|\1v${VERSION}\2|" site/index.html
-          grep -q "<span data-version>v${VERSION}</span>" site/index.html
+          python3 - <<'EOF'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          page = Path("site/index.html")
+          html = page.read_text()
+          for name, value in json.loads(os.environ["FACTS"]).items():
+              html, count = re.subn(
+                  rf'(<(\w+) data-fact="{name}">).*?(</\2>)', lambda match: match[1] + value + match[3], html, flags=re.DOTALL
+              )
+              assert count, f'site/index.html has no data-fact="{name}" element'
+          page.write_text(html)
+          EOF
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add site/index.html
